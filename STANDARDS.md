@@ -1,0 +1,169 @@
+# Project Standards
+
+These standards apply to all Podplane project (and subproject) repositories unless the repository's purpose requires an explicit exception. Keep implementations simple and repository-specific additions justified.
+
+## Repository baseline
+
+Every repository must contain:
+
+- `README.md` describing its purpose, use, development workflow, and release model.
+- `LICENSE` containing the Apache License 2.0.
+- `AGENTS.md` documenting repository layout, commands, generated files, and local constraints.
+- `.gitignore` covering relevant OS/editor files, build output, coverage, and temporary files. Do not ignore source, lock files, or example configuration.
+- A self-documenting `Makefile` with `help` as its default target.
+
+Use these directories only for their stated purpose:
+
+- `cmd/<binary>`: executable entrypoints.
+- `internal`: implementation that must not be imported externally.
+- `pkg`: intentionally supported, reusable public packages. Do not use it as a default source directory.
+- `docs`: substantial documentation that does not belong in the README.
+- `scripts`: repository automation, generators, and Git hooks - not application code.
+
+Keep generated files reproducible, marked as generated, and committed only when consumers or builds require them. Provide a Make target that regenerates them and a CI check that detects stale output.
+
+## Licensing and headers
+
+Use yearless project ownership:
+
+```text
+<Project> <https://project.example>
+Copyright The <Project> Authors
+SPDX-License-Identifier: Apache-2.0
+```
+
+Add the language-appropriate comment prefix. Include the header in project-owned source, scripts, workflows, and comment-capable configuration. Generators must add it to generated output where supported. Preserve third-party headers.
+
+## Development commands
+
+Use conventional Make targets where applicable:
+
+- `setup`: install or verify tools and install Git hooks.
+- `fmt`: modify files into canonical format.
+- `lint`: run static analysis.
+- `precommit`: perform fast, read-only checks.
+- `test`: run tests.
+- `build`: build local artifacts under `bin/`.
+- `clean`: remove generated local artifacts.
+
+Store the pre-commit hook at `scripts/git-hooks/pre-commit`. It must call `make precommit`.
+
+`precommit` should cover as much CI validation as possible while completing in under two seconds. Prefer formatting and fast lint checks; omit slow tests when necessary. It must not modify files.
+
+All contributor commits must comply with the Developer Certificate of Origin and include a `Signed-off-by` trailer, normally added with `git commit -s`. Every repository must keep a byte-for-byte copy of `podplane/podplane`'s canonical `scripts/git-hooks/commit-msg`. `make setup` must install both hooks under `.git/hooks`. Require the DCO status check on protected branches because local hooks can be bypassed.
+
+## GitHub Actions
+
+Every code repository must have `.github/workflows/ci.yaml`. CI must run on pull requests and pushes to the default branch and perform all applicable formatting, linting, generation, validation, build, and test checks. Reuse Make targets rather than duplicating commands.
+
+Use `release.yaml` only for repositories that publish artifacts. Workflows must:
+
+- Grant least-privilege permissions, at workflow or job scope.
+- Pin third-party actions to full commit SHAs, with the release version in a comment.
+- Pin installed tools and base images to explicit versions or digests.
+- Avoid untrusted pull-request code in privileged jobs.
+- Use GitHub OIDC instead of long-lived credentials where supported.
+- Add concurrency controls where duplicate runs could publish or mutate state.
+
+Use `.yaml` for YAML filenames.
+
+## Go repositories
+
+Use the latest supported Go patch release consistently in `go.mod` and CI. CI should use `go-version-file: go.mod`.
+
+Pin Go-native development tools with `tool` directives in `go.mod` and invoke them with `go tool`. Pin non-Go tools in setup scripts and CI.
+
+Every executable must have `cmd/<binary>/main.go`. A single-binary repository may additionally provide a thin root `main.go` so users can run:
+
+```console
+go install <module>@latest
+```
+
+Entrypoints should contain only process-boundary concerns and delegate to `internal`. Command implementations belong under `internal`; use Cobra for multi-command CLIs.
+
+Use short, descriptive package names. Keep tests beside their packages. `make test` should run `go test -race ./...` unless the repository has a documented platform limitation. Use `gofmt` and `golangci-lint`; do not add overlapping standalone linters without a demonstrated need.
+
+### Dependencies
+
+Prefer the standard library over third-party dependencies where practical. Before adding any third-party dependency - including build, test, and tool dependencies - obtain explicit approval. The request must identify the dependency and purpose and state `Pre-approved: yes` or `Pre-approved: NO`. Pre-approval means preferred for its category; it does not waive approval for adding it to a repository.
+
+| Purpose | Preferred package |
+| --- | --- |
+| Logging | `log/slog` (standard library) |
+| HTTP routing | `github.com/go-chi/chi/v5` |
+| UUIDv7 | `github.com/google/uuid` |
+| SQLite | `github.com/mattn/go-sqlite3` |
+| PostgreSQL | `github.com/jackc/pgx/v5` |
+| Migrations | `github.com/golang-migrate/migrate/v4` |
+| Validation | `github.com/go-playground/validator/v10` |
+| OAuth | `golang.org/x/oauth2` |
+| OS keyring | `github.com/99designs/keyring` |
+| WebSockets | `github.com/coder/websocket` |
+| JWTs | `github.com/lestrrat-go/jwx/v2` |
+| CLIs | `github.com/spf13/cobra` |
+| TUIs | `github.com/charmbracelet/bubbles` |
+| Configuration | `github.com/spf13/viper` |
+| JSONC | `github.com/tailscale/hujson` |
+
+### Build metadata
+
+Released binaries and operational services must expose immutable build metadata through `internal/buildvars`:
+
+- build version
+- build date
+- commit hash
+- commit date
+- commit branch
+
+Private variables must have safe defaults: version `dev`; unavailable values `unknown`. Expose read-only accessor functions. Inject release and Git values with linker `-X` flags from the Makefile, GoReleaser, and container builds.
+
+The version is a release version, not `git describe` output. Non-release builds remain `dev`; verbose version output and diagnostics should expose the other fields. Use RFC 3339 UTC dates and a full commit hash in published artifacts.
+
+### Go releases
+
+Use GoReleaser for published Go binaries and `.goreleaser.yaml` for its configuration. Release from immutable semantic-version tags. Run the repository's validation before release.
+
+Published releases must include:
+
+- Platform-appropriate archives containing the binary and `LICENSE`.
+- SHA-512 checksums.
+- SPDX JSON SBOMs for binaries and archives, generated with Syft.
+- A keyless Cosign bundle signing the checksum file.
+- Build provenance or GitHub artifact attestations.
+
+Do not replace existing release artifacts. Publish Homebrew formulae only for end-user CLI tools. Terraform providers must retain Terraform Registry-compatible ZIP packaging and manifests.
+
+## Container images
+
+Place each image definition at `images/<image>/Containerfile` and build with the repository root as context. Use `Containerfile`, not `Dockerfile`.
+
+Containerfiles must:
+
+- Use a multi-stage build and the repository's normal build path.
+- Preserve `internal/buildvars` metadata.
+- Pin base images and dependencies.
+- Use the smallest practical runtime image and run as a numeric non-root user.
+- Contain only runtime necessities; do not include source or build tools.
+- Set standard OCI source, revision, version, and license labels.
+
+Publish multi-architecture images to GHCR by immutable digest. Release tags may provide convenience aliases. Generate an SPDX JSON SBOM, attest provenance, and keylessly sign the image digest with Cosign.
+
+## Helm
+
+Application repositories should place a bundled chart under `deploy/helm`. Charts must declare supported Kubernetes versions, document values, and provide secure defaults.
+
+CI must run `helm lint`, render representative configurations, and validate rendered resources strictly with `kubeconform`. Generated CRDs, schemas, and documentation must be reproducible and checked for staleness. Published charts should use OCI and receive the same signing, provenance, and SBOM treatment as other release artifacts where supported.
+
+## OpenTofu and Terraform
+
+Refer to OpenTofu first, but maintain compatibility with both OpenTofu and Terraform. Reusable modules should use conventional `versions.tf`, `main.tf`, `variables.tf`, and `outputs.tf` files, splitting by responsibility only when that improves clarity.
+
+Modules must:
+
+- Declare core and provider version constraints.
+- Type and describe variables and outputs; validate constrained inputs.
+- Include realistic examples and document breaking changes.
+- Avoid provider or backend configuration that prevents composition.
+- Never commit credentials, state, plans, or local cache directories.
+
+CI must check formatting and initialize without a backend, then validate with both OpenTofu and Terraform. Run applicable lint, security, documentation, and tests. Terraform providers must additionally follow Go standards and use GoReleaser's provider release support.
