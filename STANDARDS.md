@@ -50,7 +50,7 @@ Store the pre-commit hook at `scripts/git-hooks/pre-commit`. It must call `make 
 
 `precommit` should cover as much CI validation as possible while completing in under two seconds. Prefer formatting and fast lint checks; omit slow tests when necessary. It must not modify files.
 
-All contributor commits must comply with the Developer Certificate of Origin and include a `Signed-off-by` trailer, normally added with `git commit -s`. Every repository must keep a byte-for-byte copy of `podplane/podplane`'s canonical `scripts/git-hooks/commit-msg`. `make setup` must install both hooks under `.git/hooks`. Require the DCO status check on protected branches because local hooks can be bypassed.
+All contributor commits must comply with the Developer Certificate of Origin and include a `Signed-off-by` trailer, normally added with `git commit -s`. Every repository must keep a byte-for-byte copy of `podplane/podplane`'s canonical `scripts/git-hooks/commit-msg`. `make setup` must install both hooks under `.git/hooks`. DCO validation is provided by the shared GitHub DCO integration: require its status check on protected branches because local hooks can be bypassed, but do not duplicate DCO validation in a repository's `ci.yaml`.
 
 ## GitHub Actions
 
@@ -104,6 +104,7 @@ Prefer the standard library over third-party dependencies where practical. Befor
 | TUIs | `github.com/charmbracelet/bubbles` |
 | Configuration | `github.com/spf13/viper` |
 | JSONC | `github.com/tailscale/hujson` |
+| JSON Schema | `github.com/santhosh-tekuri/jsonschema` |
 
 ### Build metadata
 
