@@ -62,12 +62,12 @@ When the user describes a cross-component task, map project names to repositorie
 - `nstance-dev/terraform-google-nstance` — Google Cloud OpenTofu/Terraform module for Nstance.
 - `nstance-dev/website` — Nstance website.
 
-### Easy OIDC
+### Truster
 
-- `easy-oidc/easy-oidc` — minimal OIDC server used for authentication/OIDC scenarios.
-- `easy-oidc/terraform-aws-easy-oidc` — AWS OpenTofu/Terraform module for Easy OIDC.
-- `easy-oidc/terraform-google-easy-oidc` — Google Cloud OpenTofu/Terraform module for Easy OIDC.
-- `easy-oidc/website` — Easy OIDC website.
+- `truster-dev/truster` — minimal OIDC server used for authentication/OIDC scenarios.
+- `truster-dev/terraform-aws-truster` — AWS OpenTofu/Terraform module for Truster.
+- `truster-dev/terraform-google-truster` — Google Cloud OpenTofu/Terraform module for Truster.
+- `truster-dev/website` — Truster website.
 
 ### puidv7
 

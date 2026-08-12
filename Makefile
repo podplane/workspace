@@ -31,11 +31,11 @@ REPOS := \
 	nstance-dev/terraform-aws-nstance \
 	nstance-dev/terraform-google-nstance \
 	nstance-dev/website \
-	easy-oidc/.github \
-	easy-oidc/easy-oidc \
-	easy-oidc/terraform-aws-easy-oidc \
-	easy-oidc/terraform-google-easy-oidc \
-	easy-oidc/website \
+	truster-dev/.github \
+	truster-dev/truster \
+	truster-dev/terraform-aws-truster \
+	truster-dev/terraform-google-truster \
+	truster-dev/website \
 	puidv7/.github \
 	puidv7/puidv7-go \
 	puidv7/puidv7-js \
@@ -79,10 +79,10 @@ list:
 		case "$$repo" in nstance-dev/*) echo "  - git@github.com:$$repo.git" ;; esac; \
 	done
 	@echo
-	@echo "easy-oidc"
+	@echo "truster"
 	@echo "  Minimal OIDC server and deployment tooling."
 	@for repo in $(REPOS); do \
-		case "$$repo" in easy-oidc/*) echo "  - git@github.com:$$repo.git" ;; esac; \
+		case "$$repo" in truster-dev/*) echo "  - git@github.com:$$repo.git" ;; esac; \
 	done
 	@echo
 	@echo "puidv7"

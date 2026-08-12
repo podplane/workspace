@@ -81,7 +81,7 @@
   // }
   "repos": {
     // repos with issues enabled
-    "easy-oidc/easy-oidc": {
+    "truster-dev/truster": {
       "repository": {
         "features": {
           "has_issues": true
