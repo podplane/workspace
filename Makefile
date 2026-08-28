@@ -36,6 +36,9 @@ REPOS := \
 	truster-dev/terraform-aws-truster \
 	truster-dev/terraform-google-truster \
 	truster-dev/website \
+	sourcegateway/.github \
+	sourcegateway/sourcegateway \
+	sourcegateway/website \
 	puidv7/.github \
 	puidv7/puidv7-go \
 	puidv7/puidv7-js \
