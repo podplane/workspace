@@ -105,6 +105,9 @@ Prefer the standard library over third-party dependencies where practical. Befor
 | Configuration | `github.com/spf13/viper` |
 | JSONC | `github.com/tailscale/hujson` |
 | JSON Schema | `github.com/santhosh-tekuri/jsonschema` |
+| Kubernetes TLS certificate refresh | `sigs.k8s.io/controller-runtime/pkg/certwatcher` |
+
+For Kubernetes services built with controller-runtime, use `certwatcher` to load and refresh mounted TLS certificates. Start the watcher with the service context and use its cached `GetCertificate` callback in `tls.Config`; do not read and parse certificate files during every TLS handshake.
 
 ### Build metadata
 
