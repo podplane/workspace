@@ -145,10 +145,31 @@ Containerfiles must:
 
 - Use a multi-stage build and the repository's normal build path.
 - Preserve `internal/buildvars` metadata.
-- Pin base images and dependencies.
-- Use the smallest practical runtime image and run as a numeric non-root user.
+- Pin base images and dependencies. Pin image references by digest and retain the versioned tag in the reference for readability.
+- Use the smallest suitable distroless runtime image and run as a numeric non-root user.
 - Contain only runtime necessities; do not include source or build tools.
 - Set standard OCI source, revision, version, and license labels.
+
+### libc and runtime base images
+
+Standardize Linux builds and runtime dependencies on glibc. Do not use musl-based build or runtime images, including Alpine, and do not publish musl-linked artifacts. glibc is the compatibility target because it is the predominant Linux libc, supports GNU extensions used by many dependencies, and avoids musl-specific binary compatibility, package availability, memory-allocation, and multithreading tradeoffs. A binary that has no libc dependency is also acceptable; this is common for Go programs built with `CGO_ENABLED=0`.
+
+Strongly prefer [Google Distroless](https://github.com/GoogleContainerTools/distroless) runtime images. Distroless images contain the application and its runtime dependencies without a shell, package manager, or other general-purpose distribution utilities. Select the smallest image that supplies every runtime dependency:
+
+| Runtime image | Use when |
+| --- | --- |
+| `gcr.io/distroless/static-debian13:nonroot` | The executable is fully static and has no libc dependency. This is the default for pure-Go services built with `CGO_ENABLED=0`. |
+| `gcr.io/distroless/base-nossl-debian13:nonroot` | The executable dynamically links glibc but does not require OpenSSL. |
+| `gcr.io/distroless/base-debian13:nonroot` | The executable requires glibc and OpenSSL. This is the default for Go services that use cgo unless their linked libraries require more than the image provides. |
+| `gcr.io/distroless/cc-debian13:nonroot` | The executable also requires the GCC runtime libraries, as is common for C++, Rust, or cgo code linked against them. |
+
+Distroless does not provide a Go runtime image; compiled Go applications use `static`, `base-nossl`, `base`, or `cc`.
+
+Use an explicitly versioned Debian variant and pin it by digest; do not rely on an unversioned image name or a mutable tag alone. Use exec-form `ENTRYPOINT` and `CMD` because production distroless images have no shell. The final image must use the `nonroot` variant and declare its numeric user explicitly. Debug variants may be used temporarily for diagnosis but must not be published as release images.
+
+Builder stages may use a fuller toolchain image, but it must be glibc-based and pinned. Verify the completed executable's dynamic dependencies during the build or CI rather than discovering missing libraries at runtime. A non-distroless runtime image requires a documented technical reason, must be glibc-based, and must still contain only runtime necessities.
+
+See Chainguard's [glibc versus musl comparison](https://edu.chainguard.dev/chainguard/containers/concepts/glibc-vs-musl/) for the compatibility and performance rationale behind the glibc standard.
 
 Publish multi-architecture images to GHCR by immutable digest. Release tags may provide convenience aliases. Generate an SPDX JSON SBOM, attest provenance, and keylessly sign the image digest with Cosign.
 

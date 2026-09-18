@@ -7,6 +7,7 @@ REPOS := \
 	podplane/.github \
 	podplane/workspace \
 	podplane/podplane \
+	podplane/operator \
 	podplane/specs \
 	podplane/ocimage \
 	podplane/vmconfig \
