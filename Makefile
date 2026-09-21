@@ -23,6 +23,8 @@ REPOS := \
 	podplane/seeds \
 	podplane/website \
 	podplane/terraform-provider-podplane \
+	monvm-dev/monvm \
+	monvm-dev/homebrew-tap \
 	netsy-dev/.github \
 	netsy-dev/conformance \
 	netsy-dev/netsy \
