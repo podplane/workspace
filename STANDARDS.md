@@ -81,7 +81,7 @@ go install <module>@latest
 
 Entrypoints should contain only process-boundary concerns and delegate to `internal`. Command implementations belong under `internal`; use Cobra for multi-command CLIs.
 
-Use short, descriptive package names. Keep tests beside their packages. `make test` should run `go test -race ./...` unless the repository has a documented platform limitation. Use `gofmt` and `golangci-lint`; do not add overlapping standalone linters without a demonstrated need.
+Use short, descriptive package names. Every package must have a `doc.go` containing only the license header, the package comment, and the `package` clause; do not put package comments in other files. Keep tests beside their packages. `make test` should run `go test -race ./...` unless the repository has a documented platform limitation. Use `gofmt` and `golangci-lint`; do not add overlapping standalone linters without a demonstrated need.
 
 ### Dependencies
 
