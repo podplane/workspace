@@ -79,8 +79,11 @@
       // CodeQL, which also checks workflows for unsafe patterns
       "code_scanning_default_setup": true
     },
+    // Every change needs a maintainer's approval, with code owner review
+    // required in the ruleset below
     "codeowners": {
-      "required": true
+      "required": true,
+      "default_owner": "maintainers"
     }
   },
   "ruleset": {
@@ -88,6 +91,8 @@
     // Leave name empty so any matching active ruleset is accepted.
     "name": "",
     "target": "branch",
+    // The only users who may bypass it, if anyone
+    "bypass_users": ["ryan0x44"],
     "enforcement": "active",
     "include_refs": ["~DEFAULT_BRANCH"],
     "rules": {
@@ -106,6 +111,13 @@
         "checks": ["DCO"]
       }
     }
+  },
+  // Only bypass_users may create, move or delete release tags
+  "tag_ruleset": {
+    "required": true,
+    "include_refs": ["refs/tags/v*"],
+    // Releases are published by pushing these tags
+    "bypass_users": ["ryan0x44"]
   },
   // Repositories are discovered from the Makefile REPOS block; this object is
   // only for per-repo overrides or exceptions. Example:

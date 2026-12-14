@@ -76,7 +76,7 @@ Lint workflows in `make lint` with [actionlint](https://github.com/rhysd/actionl
 
 Lint every shell script, including the git hooks, with [shellcheck](https://www.shellcheck.net/) in `make lint`, pinned in `mise.toml`. Run actionlint with shellcheck on its `PATH` (for example through `mise exec`), or it silently skips checking workflow `run:` steps.
 
-Require review of workflow changes by assigning `/.github/` to the org's maintainers team in `.github/CODEOWNERS`, such as `@podplane/maintainers`. GitHub ignores the team unless it has write access, and only enforces its review when the branch ruleset requires code owner review (see GitHub settings).
+Require a maintainer's approval for every change with a `.github/CODEOWNERS` of `* @<org>/maintainers`, such as `* @podplane/maintainers`. Any other rule must also include that team, because GitHub applies only the last matching rule. GitHub ignores the team unless it has write access, and only enforces its review when the branch ruleset requires code owner review (see GitHub settings).
 
 Use `.yaml` for YAML filenames.
 
@@ -84,7 +84,9 @@ Use `.yaml` for YAML filenames.
 
 [`github-policy.jsonc`](github-policy.jsonc) defines the organization and repository settings every repository must have, and `make github-audit` checks them. Change GitHub to match the policy, not the reverse, and record any exception in its `repos` block with a comment saying why. Following GitHub's [secure use guidance](https://docs.github.com/en/actions/reference/security/secure-use), every repository must have:
 
-- A `Maintainers` team in its org with write access, and a default branch ruleset that requires code owner review.
+- `Contributors` and `Maintainers` teams in its org with write access, and members matching [`contributors.json`](contributors.json).
+- A default branch ruleset that requires code owner review, and a tag ruleset that stops anyone creating, moving or deleting `v*` tags.
+- Only the policy's `bypass_users`, currently `ryan0x44`, able to bypass either ruleset.
 - A read-only default `GITHUB_TOKEN`, with workflows unable to approve pull requests.
 - Actions required to be pinned to commit SHAs, which lockfiles satisfy.
 - Approval required before any outside contributor's pull request runs workflows, and no self-hosted runners.

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,6 +22,7 @@ type policy struct {
 	Organizations organizationPolicy    `json:"organizations"`
 	Repository    repositoryPolicy      `json:"repository"`
 	Ruleset       rulesetPolicy         `json:"ruleset"`
+	TagRuleset    tagRulesetPolicy      `json:"tag_ruleset"`
 	Repos         map[string]repoPolicy `json:"repos"`
 }
 
@@ -98,6 +100,17 @@ type securityPolicy struct {
 
 type codeOwnersPolicy struct {
 	Required *bool `json:"required"`
+	// DefaultOwner is a key of organizationPolicy.Teams. .github/CODEOWNERS must
+	// have a * rule, and that team in every rule.
+	DefaultOwner string `json:"default_owner"`
+}
+
+type tagRulesetPolicy struct {
+	Required    *bool    `json:"required"`
+	IncludeRefs []string `json:"include_refs"`
+	// BypassUsers are the only users who may create, move or delete matching
+	// tags, and all of them must be able to
+	BypassUsers []string `json:"bypass_users"`
 }
 
 type featuresPolicy struct {
@@ -130,7 +143,10 @@ type commitsPolicy struct {
 }
 
 type rulesetPolicy struct {
-	Required    *bool       `json:"required"`
+	Required *bool `json:"required"`
+	// BypassUsers are the only users the ruleset may let bypass it. It needn't
+	// let any.
+	BypassUsers []string    `json:"bypass_users"`
 	Name        string      `json:"name"`
 	Target      string      `json:"target"`
 	Enforcement string      `json:"enforcement"`
@@ -263,6 +279,13 @@ type ruleset struct {
 	Enforcement string     `json:"enforcement"`
 	Conditions  conditions `json:"conditions"`
 	Rules       []rule     `json:"rules"`
+	// BypassActors is only returned by the single-ruleset endpoint
+	BypassActors []bypassActor `json:"bypass_actors"`
+}
+
+type bypassActor struct {
+	ActorID   *int64 `json:"actor_id"`
+	ActorType string `json:"actor_type"`
 }
 
 type conditions struct {
@@ -312,6 +335,10 @@ func run(policyPath, makefilePath, contributorsPath string) error {
 	if err := checkGH(); err != nil {
 		return err
 	}
+	userIDs, err := lookupUserIDs(append(slices.Clone(pol.Ruleset.BypassUsers), pol.TagRuleset.BypassUsers...))
+	if err != nil {
+		return err
+	}
 
 	orgs := orgsFromRepos(repos)
 	repoGroups := reposByOrg(repos)
@@ -344,7 +371,7 @@ func run(policyPath, makefilePath, contributorsPath string) error {
 			continue
 		}
 
-		issues, err := auditRepo(repo, repoPol)
+		issues, err := auditRepo(repo, repoPol, pol.TagRuleset, pol.Organizations.Teams, userIDs)
 		if err != nil {
 			errorsSeen++
 			printResult("ERR", repo, []string{err.Error()})
@@ -540,6 +567,9 @@ func mergeRulesetPolicy(base, override rulesetPolicy) rulesetPolicy {
 	if override.Rules.RequiredStatusChecks != nil {
 		base.Rules.RequiredStatusChecks = override.Rules.RequiredStatusChecks
 	}
+	if override.BypassUsers != nil {
+		base.BypassUsers = override.BypassUsers
+	}
 	return base
 }
 
@@ -638,11 +668,14 @@ func mergeRepositoryPolicy(base, override repositoryPolicy) repositoryPolicy {
 	if override.CodeOwners.Required != nil {
 		base.CodeOwners.Required = override.CodeOwners.Required
 	}
+	if override.CodeOwners.DefaultOwner != "" {
+		base.CodeOwners.DefaultOwner = override.CodeOwners.DefaultOwner
+	}
 	return base
 }
 
 // auditRepo fetches repository metadata and rulesets, then returns policy violations for one repository.
-func auditRepo(repo string, pol repoPolicy) ([]string, error) {
+func auditRepo(repo string, pol repoPolicy, tagPol tagRulesetPolicy, teams map[string]string, userIDs map[string]int64) ([]string, error) {
 	info, err := ghJSON[repoInfo]("/repos/" + repo)
 	if err != nil {
 		return nil, err
@@ -658,7 +691,7 @@ func auditRepo(repo string, pol repoPolicy) ([]string, error) {
 		issues = append(issues, fmt.Sprintf("default branch is %q, want %q", info.DefaultBranch, pol.DesiredDefaultBranch))
 	}
 	if pol.Repository != nil {
-		issues = append(issues, auditRepositorySettings(repo, info, *pol.Repository)...)
+		issues = append(issues, auditRepositorySettings(repo, info, *pol.Repository, teams)...)
 	}
 	if pol.Ruleset != nil && pol.Ruleset.Required != nil && !*pol.Ruleset.Required {
 		return issues, nil
@@ -684,15 +717,94 @@ func auditRepo(repo string, pol repoPolicy) ([]string, error) {
 	bestIssues := []string{"no matching active branch ruleset protects the default branch"}
 	for _, rs := range rulesets {
 		rsIssues := auditRuleset(rs, info.DefaultBranch, *pol.Ruleset)
+		rsIssues = append(rsIssues, auditBypass(rs, pol.Ruleset.BypassUsers, false, userIDs)...)
 		if len(rsIssues) == 0 {
-			return issues, nil
+			bestIssues = nil
+			break
 		}
 		if len(bestIssues) == 1 || len(rsIssues) < len(bestIssues) {
 			bestIssues = rsIssues
 		}
 	}
 	issues = append(issues, bestIssues...)
+	issues = append(issues, auditTagRuleset(rulesets, tagPol, userIDs)...)
 	return issues, nil
+}
+
+// auditTagRuleset checks an active tag ruleset covers the policy's refs, stops tags matching them
+// being created, moved or deleted, and lets only the policy's users bypass it.
+func auditTagRuleset(rulesets []ruleset, pol tagRulesetPolicy, userIDs map[string]int64) []string {
+	if pol.Required == nil || !*pol.Required {
+		return nil
+	}
+	best := []string{fmt.Sprintf("no active tag ruleset protects %s", strings.Join(pol.IncludeRefs, ", "))}
+	for _, rs := range rulesets {
+		if rs.Target != "tag" || rs.Enforcement != "active" {
+			continue
+		}
+		var issues []string
+		for _, ref := range pol.IncludeRefs {
+			if !slices.Contains(rs.Conditions.RefName.Include, ref) {
+				issues = append(issues, fmt.Sprintf("tag ruleset %q doesn't include %s", rs.Name, ref))
+			}
+		}
+		for _, want := range []string{"creation", "update", "deletion"} {
+			if !slices.ContainsFunc(rs.Rules, func(r rule) bool { return r.Type == want }) {
+				issues = append(issues, fmt.Sprintf("tag ruleset %q is missing the %s rule", rs.Name, want))
+			}
+		}
+		issues = append(issues, auditBypass(rs, pol.BypassUsers, true, userIDs)...)
+		if len(issues) == 0 {
+			return nil
+		}
+		if len(best) == 1 || len(issues) < len(best) {
+			best = issues
+		}
+	}
+	return best
+}
+
+// auditBypass checks rs lets only users bypass it, and, if all is set, every one of them.
+func auditBypass(rs ruleset, users []string, all bool, userIDs map[string]int64) []string {
+	allowed := map[int64]bool{}
+	for _, login := range users {
+		allowed[userIDs[login]] = true
+	}
+	var issues []string
+	for _, actor := range rs.BypassActors {
+		if actor.ActorType != "User" || actor.ActorID == nil || !allowed[*actor.ActorID] {
+			who := actor.ActorType
+			if actor.ActorID != nil {
+				who = fmt.Sprintf("%s %d", who, *actor.ActorID)
+			}
+			issues = append(issues, fmt.Sprintf("%s: lets %s bypass it, want only %s", rs.Name, who, strings.Join(users, ", ")))
+		}
+	}
+	if all {
+		for _, login := range users {
+			if !slices.ContainsFunc(rs.BypassActors, func(a bypassActor) bool {
+				return a.ActorType == "User" && a.ActorID != nil && *a.ActorID == userIDs[login]
+			}) {
+				issues = append(issues, fmt.Sprintf("%s: doesn't let %s bypass it", rs.Name, login))
+			}
+		}
+	}
+	return issues
+}
+
+// lookupUserIDs returns the GitHub user ID for each login, which rulesets use for bypass actors.
+func lookupUserIDs(logins []string) (map[string]int64, error) {
+	ids := map[string]int64{}
+	for _, login := range logins {
+		user, err := ghJSON[struct {
+			ID int64 `json:"id"`
+		}]("/users/" + login)
+		if err != nil {
+			return nil, err
+		}
+		ids[login] = user.ID
+	}
+	return ids, nil
 }
 
 // auditOrg checks organization-level GitHub App installation and repository access requirements.
@@ -717,7 +829,7 @@ func auditOrg(org string, repos []string, pol organizationPolicy, teamMembers ma
 }
 
 // auditOrgTeams checks the org has each team in teams, with exactly the members contributors.json
-// lists for it.
+// lists for it, or invitations pending for them.
 func auditOrgTeams(org string, teams map[string]string, teamMembers map[string][]string) ([]string, error) {
 	var issues []string
 	for _, key := range slices.Sorted(maps.Keys(teams)) {
@@ -733,8 +845,14 @@ func auditOrgTeams(org string, teams map[string]string, teamMembers map[string][
 		if err != nil {
 			return nil, err
 		}
+		// Count pending invitations as members, so inviting someone is enough
+		// until the invitation expires
+		invited, err := ghJSON[[]teamMember]("/orgs/" + org + "/teams/" + slug + "/invitations?per_page=100")
+		if err != nil {
+			return nil, err
+		}
 		got := map[string]bool{}
-		for _, m := range members {
+		for _, m := range append(members, invited...) {
 			got[strings.ToLower(m.Login)] = true
 		}
 		want := map[string]bool{}
@@ -832,7 +950,7 @@ func auditOrgRepositoryAccess(repos []string, pol *repositoryAccessPolicy) ([]st
 }
 
 // auditRepositorySettings compares repository metadata and ancillary endpoints against policy.
-func auditRepositorySettings(repo string, info repoInfo, pol repositoryPolicy) []string {
+func auditRepositorySettings(repo string, info repoInfo, pol repositoryPolicy, teams map[string]string) []string {
 	var issues []string
 	issues = appendStringIssue(issues, "repository.visibility", info.Visibility, pol.Visibility)
 	issues = appendBoolIssue(issues, "repository.features.has_wiki", info.HasWiki, pol.Features.HasWiki)
@@ -861,7 +979,7 @@ func auditRepositorySettings(repo string, info repoInfo, pol repositoryPolicy) [
 	}
 	issues = append(issues, auditActions(repo, pol.Actions)...)
 	issues = append(issues, auditSecurity(repo, info, pol.Security)...)
-	issues = append(issues, auditCodeOwners(repo, pol.CodeOwners)...)
+	issues = append(issues, auditCodeOwners(repo, pol.CodeOwners, teams)...)
 	return issues
 }
 
@@ -946,7 +1064,7 @@ func auditSecurity(repo string, info repoInfo, pol securityPolicy) []string {
 
 // auditCodeOwners checks the repository has a CODEOWNERS file that GitHub can apply. GitHub
 // ignores owners it can't resolve, such as teams without write access.
-func auditCodeOwners(repo string, pol codeOwnersPolicy) []string {
+func auditCodeOwners(repo string, pol codeOwnersPolicy, teams map[string]string) []string {
 	if pol.Required == nil || !*pol.Required {
 		return nil
 	}
@@ -960,6 +1078,46 @@ func auditCodeOwners(repo string, pol codeOwnersPolicy) []string {
 	var issues []string
 	for _, e := range result.Errors {
 		issues = append(issues, fmt.Sprintf("repository.codeowners: line %d: %s", e.Line, e.Kind))
+	}
+	if pol.DefaultOwner == "" {
+		return issues
+	}
+	name, ok := teams[pol.DefaultOwner]
+	if !ok {
+		return append(issues, fmt.Sprintf("repository.codeowners.default_owner %q isn't in organizations.teams", pol.DefaultOwner))
+	}
+	org, _, _ := strings.Cut(repo, "/")
+	owner := "@" + org + "/" + teamSlug(name)
+	file, found, err := ghJSONOptional[struct {
+		Content string `json:"content"`
+	}]("/repos/" + repo + "/contents/.github/CODEOWNERS")
+	if err != nil {
+		return append(issues, "repository.codeowners: "+err.Error())
+	}
+	if !found {
+		return append(issues, "repository.codeowners: no .github/CODEOWNERS file")
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+	if err != nil {
+		return append(issues, "repository.codeowners: decode .github/CODEOWNERS: "+err.Error())
+	}
+	// GitHub applies the last matching rule, so every rule must include the
+	// owner for it to approve every change
+	hasDefault := false
+	for i, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		if fields[0] == "*" {
+			hasDefault = true
+		}
+		if !slices.ContainsFunc(fields[1:], func(f string) bool { return strings.EqualFold(f, owner) }) {
+			issues = append(issues, fmt.Sprintf("repository.codeowners: line %d (%s) isn't owned by %s", i+1, fields[0], owner))
+		}
+	}
+	if !hasDefault {
+		issues = append(issues, fmt.Sprintf("repository.codeowners: no * rule owned by %s", owner))
 	}
 	return issues
 }
