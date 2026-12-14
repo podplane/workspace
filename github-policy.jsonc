@@ -101,8 +101,8 @@
       "pull_request": {
         "required_approving_review_count": 1,
         "dismiss_stale_reviews_on_push": true,
-        // So the maintainers team named in CODEOWNERS must approve changes
-        // to /.github/
+        // So the maintainers team named in CODEOWNERS must approve every
+        // change
         "require_code_owner_review": true,
         "require_last_push_approval": true
       },
@@ -209,6 +209,62 @@
           "has_issues": true
         }
       }
+    },
+    "podplane/ocimage": {
+      "repository": {
+        "features": {
+          "has_issues": true
+        }
+      }
+    },
+    "sourcegateway/sourcegateway": {
+      "repository": {
+        "features": {
+          "has_issues": true
+        }
+      }
+    },
+    // Private, so rulesets, fork PR approval and code scanning aren't
+    // available on our plan
+    "netsy-dev/conformance": {
+      "skip": true
+    },
+    // Release automation pushes to these repositories' default branch, and
+    // tags to all but the Homebrew tap
+    "podplane/homebrew-tap": {
+      // podplane-homebrew-tap-release
+      "ruleset": { "bypass_apps": [3948556] }
+    },
+    "podplane/terraform-provider-podplane": {
+      // podplane-tf-provider-release
+      "ruleset": { "bypass_apps": [5363199] },
+      "tag_ruleset": { "bypass_apps": [5363199] }
+    },
+    "truster-dev/terraform-aws-truster": {
+      // truster-tf-module-sync
+      "ruleset": { "bypass_apps": [4569649], "rules": { "pull_request": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": true } } },
+      "repository": { "codeowners": { "required": false } },
+      "tag_ruleset": { "bypass_apps": [4569649] }
+    },
+    "truster-dev/terraform-google-truster": {
+      // truster-tf-module-sync
+      "ruleset": { "bypass_apps": [4569649], "rules": { "pull_request": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": true } } },
+      "repository": { "codeowners": { "required": false } },
+      "tag_ruleset": { "bypass_apps": [4569649] }
+    },
+    // nstance's tf-sync workflow pushes with deploy keys.
+    // The four Terraform module repositories below and above are mirrors that
+    // sync workflows overwrite with rsync --delete, so they can't keep a
+    // CODEOWNERS file, and changes are reviewed in the source repository
+    "nstance-dev/terraform-aws-nstance": {
+      "ruleset": { "bypass_deploy_keys": true, "rules": { "pull_request": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": true } } },
+      "repository": { "codeowners": { "required": false } },
+      "tag_ruleset": { "bypass_deploy_keys": true }
+    },
+    "nstance-dev/terraform-google-nstance": {
+      "ruleset": { "bypass_deploy_keys": true, "rules": { "pull_request": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": true } } },
+      "repository": { "codeowners": { "required": false } },
+      "tag_ruleset": { "bypass_deploy_keys": true }
     }
   }
 }

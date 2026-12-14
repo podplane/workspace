@@ -196,7 +196,7 @@ Strongly prefer [Google Distroless](https://github.com/GoogleContainerTools/dist
 
 Distroless does not provide a Go runtime image; compiled Go applications use `static`, `base-nossl`, `base`, or `cc`.
 
-Use an explicitly versioned Debian variant and pin it by digest; do not rely on an unversioned image name or a mutable tag alone. Use exec-form `ENTRYPOINT` and `CMD` because production distroless images have no shell. The final image must use the `nonroot` variant and declare its numeric user explicitly. Debug variants may be used temporarily for diagnosis but must not be published as release images.
+Use an explicitly versioned Debian variant and pin it by digest; do not rely on an unversioned image name or a mutable tag alone. Use exec-form `ENTRYPOINT` and `CMD` because production distroless images have no shell. The final image must use the `nonroot` variant, whose image config sets the numeric user `65532`; keep that user rather than overriding it. A non-distroless runtime image must declare a numeric non-root `USER` explicitly. Debug variants may be used temporarily for diagnosis but must not be published as release images.
 
 Builder stages may use a fuller toolchain image, but it must be glibc-based and pinned. Verify the completed executable's dynamic dependencies during the build or CI rather than discovering missing libraries at runtime. A non-distroless runtime image requires a documented technical reason, must be glibc-based, and must still contain only runtime necessities.
 

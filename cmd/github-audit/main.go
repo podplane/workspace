@@ -31,6 +31,15 @@ type repoPolicy struct {
 	DesiredDefaultBranch string            `json:"-"`
 	Repository           *repositoryPolicy `json:"repository"`
 	Ruleset              *rulesetPolicy    `json:"ruleset"`
+	TagRuleset           *tagRulesetPolicy `json:"tag_ruleset"`
+}
+
+// bypassPolicy lists the only actors a ruleset may let bypass it.
+type bypassPolicy struct {
+	Users []string `json:"bypass_users"`
+	// Apps are GitHub App IDs, for release automation
+	Apps       []int64 `json:"bypass_apps"`
+	DeployKeys bool    `json:"bypass_deploy_keys"`
 }
 
 type organizationPolicy struct {
@@ -108,9 +117,9 @@ type codeOwnersPolicy struct {
 type tagRulesetPolicy struct {
 	Required    *bool    `json:"required"`
 	IncludeRefs []string `json:"include_refs"`
-	// BypassUsers are the only users who may create, move or delete matching
-	// tags, and all of them must be able to
-	BypassUsers []string `json:"bypass_users"`
+	// Only these may create, move or delete matching tags, and all of them
+	// must be able to
+	bypassPolicy
 }
 
 type featuresPolicy struct {
@@ -144,9 +153,8 @@ type commitsPolicy struct {
 
 type rulesetPolicy struct {
 	Required *bool `json:"required"`
-	// BypassUsers are the only users the ruleset may let bypass it. It needn't
-	// let any.
-	BypassUsers []string    `json:"bypass_users"`
+	// Only these may bypass the ruleset, though it needn't let any
+	bypassPolicy
 	Name        string      `json:"name"`
 	Target      string      `json:"target"`
 	Enforcement string      `json:"enforcement"`
@@ -335,7 +343,7 @@ func run(policyPath, makefilePath, contributorsPath string) error {
 	if err := checkGH(); err != nil {
 		return err
 	}
-	userIDs, err := lookupUserIDs(append(slices.Clone(pol.Ruleset.BypassUsers), pol.TagRuleset.BypassUsers...))
+	userIDs, err := lookupUserIDs(append(slices.Clone(pol.Ruleset.Users), pol.TagRuleset.Users...))
 	if err != nil {
 		return err
 	}
@@ -371,7 +379,7 @@ func run(policyPath, makefilePath, contributorsPath string) error {
 			continue
 		}
 
-		issues, err := auditRepo(repo, repoPol, pol.TagRuleset, pol.Organizations.Teams, userIDs)
+		issues, err := auditRepo(repo, repoPol, pol.Organizations.Teams, userIDs)
 		if err != nil {
 			errorsSeen++
 			printResult("ERR", repo, []string{err.Error()})
@@ -526,7 +534,8 @@ func checkGH() error {
 func mergedRepoPolicy(pol policy, repo string) repoPolicy {
 	ruleset := pol.Ruleset
 	repository := pol.Repository
-	merged := repoPolicy{DesiredDefaultBranch: repository.DefaultBranch, Repository: &repository, Ruleset: &ruleset}
+	tagRuleset := pol.TagRuleset
+	merged := repoPolicy{DesiredDefaultBranch: repository.DefaultBranch, Repository: &repository, Ruleset: &ruleset, TagRuleset: &tagRuleset}
 	if override, ok := pol.Repos[repo]; ok {
 		merged.Skip = override.Skip
 		if override.Repository != nil {
@@ -540,8 +549,25 @@ func mergedRepoPolicy(pol policy, repo string) repoPolicy {
 			ruleset = mergeRulesetPolicy(ruleset, *override.Ruleset)
 			merged.Ruleset = &ruleset
 		}
+		if override.TagRuleset != nil {
+			tagRuleset.bypassPolicy = mergeBypassPolicy(tagRuleset.bypassPolicy, override.TagRuleset.bypassPolicy)
+		}
 	}
 	return merged
+}
+
+// mergeBypassPolicy overlays set bypass settings from override onto base.
+func mergeBypassPolicy(base, override bypassPolicy) bypassPolicy {
+	if override.Users != nil {
+		base.Users = override.Users
+	}
+	if override.Apps != nil {
+		base.Apps = override.Apps
+	}
+	if override.DeployKeys {
+		base.DeployKeys = true
+	}
+	return base
 }
 
 // mergeRulesetPolicy overlays set ruleset settings from override onto base.
@@ -567,9 +593,7 @@ func mergeRulesetPolicy(base, override rulesetPolicy) rulesetPolicy {
 	if override.Rules.RequiredStatusChecks != nil {
 		base.Rules.RequiredStatusChecks = override.Rules.RequiredStatusChecks
 	}
-	if override.BypassUsers != nil {
-		base.BypassUsers = override.BypassUsers
-	}
+	base.bypassPolicy = mergeBypassPolicy(base.bypassPolicy, override.bypassPolicy)
 	return base
 }
 
@@ -675,7 +699,7 @@ func mergeRepositoryPolicy(base, override repositoryPolicy) repositoryPolicy {
 }
 
 // auditRepo fetches repository metadata and rulesets, then returns policy violations for one repository.
-func auditRepo(repo string, pol repoPolicy, tagPol tagRulesetPolicy, teams map[string]string, userIDs map[string]int64) ([]string, error) {
+func auditRepo(repo string, pol repoPolicy, teams map[string]string, userIDs map[string]int64) ([]string, error) {
 	info, err := ghJSON[repoInfo]("/repos/" + repo)
 	if err != nil {
 		return nil, err
@@ -714,20 +738,21 @@ func auditRepo(repo string, pol repoPolicy, tagPol tagRulesetPolicy, teams map[s
 		}
 	}
 
+	// Report the closest matching ruleset's issues
 	bestIssues := []string{"no matching active branch ruleset protects the default branch"}
+	matched := false
 	for _, rs := range rulesets {
-		rsIssues := auditRuleset(rs, info.DefaultBranch, *pol.Ruleset)
-		rsIssues = append(rsIssues, auditBypass(rs, pol.Ruleset.BypassUsers, false, userIDs)...)
-		if len(rsIssues) == 0 {
-			bestIssues = nil
-			break
+		if rs.Target != pol.Ruleset.Target {
+			continue
 		}
-		if len(bestIssues) == 1 || len(rsIssues) < len(bestIssues) {
-			bestIssues = rsIssues
+		rsIssues := auditRuleset(rs, info.DefaultBranch, *pol.Ruleset)
+		rsIssues = append(rsIssues, auditBypass(rs, pol.Ruleset.bypassPolicy, false, userIDs)...)
+		if !matched || len(rsIssues) < len(bestIssues) {
+			bestIssues, matched = rsIssues, true
 		}
 	}
 	issues = append(issues, bestIssues...)
-	issues = append(issues, auditTagRuleset(rulesets, tagPol, userIDs)...)
+	issues = append(issues, auditTagRuleset(rulesets, *pol.TagRuleset, userIDs)...)
 	return issues, nil
 }
 
@@ -753,7 +778,7 @@ func auditTagRuleset(rulesets []ruleset, pol tagRulesetPolicy, userIDs map[strin
 				issues = append(issues, fmt.Sprintf("tag ruleset %q is missing the %s rule", rs.Name, want))
 			}
 		}
-		issues = append(issues, auditBypass(rs, pol.BypassUsers, true, userIDs)...)
+		issues = append(issues, auditBypass(rs, pol.bypassPolicy, true, userIDs)...)
 		if len(issues) == 0 {
 			return nil
 		}
@@ -764,30 +789,46 @@ func auditTagRuleset(rulesets []ruleset, pol tagRulesetPolicy, userIDs map[strin
 	return best
 }
 
-// auditBypass checks rs lets only users bypass it, and, if all is set, every one of them.
-func auditBypass(rs ruleset, users []string, all bool, userIDs map[string]int64) []string {
-	allowed := map[int64]bool{}
-	for _, login := range users {
-		allowed[userIDs[login]] = true
+// auditBypass checks rs lets only the actors in pol bypass it, and, if all is set, every one of them.
+func auditBypass(rs ruleset, pol bypassPolicy, all bool, userIDs map[string]int64) []string {
+	type actor struct {
+		kind string
+		id   int64
 	}
+	allowed := map[actor]string{}
+	for _, login := range pol.Users {
+		allowed[actor{"User", userIDs[login]}] = login
+	}
+	for _, id := range pol.Apps {
+		allowed[actor{"Integration", id}] = fmt.Sprintf("app %d", id)
+	}
+	if pol.DeployKeys {
+		allowed[actor{"DeployKey", 0}] = "deploy keys"
+	}
+	want := slices.Sorted(maps.Values(allowed))
+	got := map[actor]bool{}
 	var issues []string
-	for _, actor := range rs.BypassActors {
-		if actor.ActorType != "User" || actor.ActorID == nil || !allowed[*actor.ActorID] {
-			who := actor.ActorType
-			if actor.ActorID != nil {
-				who = fmt.Sprintf("%s %d", who, *actor.ActorID)
+	for _, a := range rs.BypassActors {
+		key := actor{kind: a.ActorType}
+		if a.ActorID != nil && a.ActorType != "DeployKey" {
+			key.id = *a.ActorID
+		}
+		got[key] = true
+		if _, ok := allowed[key]; !ok {
+			who := a.ActorType
+			if a.ActorID != nil {
+				who = fmt.Sprintf("%s %d", who, *a.ActorID)
 			}
-			issues = append(issues, fmt.Sprintf("%s: lets %s bypass it, want only %s", rs.Name, who, strings.Join(users, ", ")))
+			issues = append(issues, fmt.Sprintf("%s: lets %s bypass it, want only %s", rs.Name, who, strings.Join(want, ", ")))
 		}
 	}
 	if all {
-		for _, login := range users {
-			if !slices.ContainsFunc(rs.BypassActors, func(a bypassActor) bool {
-				return a.ActorType == "User" && a.ActorID != nil && *a.ActorID == userIDs[login]
-			}) {
-				issues = append(issues, fmt.Sprintf("%s: doesn't let %s bypass it", rs.Name, login))
+		for key, name := range allowed {
+			if !got[key] {
+				issues = append(issues, fmt.Sprintf("%s: doesn't let %s bypass it", rs.Name, name))
 			}
 		}
+		slices.Sort(issues)
 	}
 	return issues
 }
