@@ -58,18 +58,31 @@ Every code repository must have `.github/workflows/ci.yaml`. CI must run on pull
 
 Use `release.yaml` only for repositories that publish artifacts. Workflows must:
 
-- Grant least-privilege permissions, at workflow or job scope.
-- Pin third-party actions to full commit SHAs, with the release version in a comment.
-- Pin installed tools and base images to explicit versions or digests.
-- Avoid untrusted pull-request code in privileged jobs.
+- Default to `permissions: contents: read`, granting more only to jobs that need it.
+- Use full version tags for actions, such as `actions/checkout@v7.0.1`, locked in `actions.lock` (see below).
+- Pin tools and container images to exact versions or digests. Runner labels such as `ubuntu-latest` are the exception, so runs pick up GitHub's patches.
+- Set `persist-credentials: false` on `actions/checkout` unless a later step pushes.
+- Set `timeout-minutes` on every job.
+- Cancel superseded pull request runs with `concurrency`, but never cancel runs that publish or change state.
+- Pass untrusted input, such as pull request titles, to scripts through `env:`, never by writing `${{ }}` into `run:`.
+- Avoid `pull_request_target` and `workflow_run`, and never run pull request code under them.
 - Use GitHub OIDC instead of long-lived credentials where supported.
-- Add concurrency controls where duplicate runs could publish or mutate state.
+
+Lock actions with a [workflow lockfile](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles): run `gh actions-lock` (from `github/gh-actions-lock`) whenever a `uses:` line changes, and commit `.github/workflows/actions.lock` with the workflow. Don't edit it by hand or pin SHAs in workflows. It doesn't cover reusable workflows, actions used inside composite actions, or Docker images, so pin those by SHA or digest. CI must run `github/gh-actions-lock@verify/<version>`.
+
+Update dependencies with Dependabot (`.github/dependabot.yaml`) for every ecosystem the repository uses, including `gomod` for `/` and `/tools`. Set `cooldown: default-days: 7`, and wait the same 7 days before adopting any other release by hand, except Go itself (see Go repositories). If Dependabot can't update `mise.toml`, check its tools at least monthly and before each release.
+
+Lint workflows in `make lint` with [actionlint](https://github.com/rhysd/actionlint) (in `tools/go.mod`) and [zizmor](https://docs.zizmor.sh/) (in `mise.toml`). In CI, give the lint step `GH_TOKEN: ${{ github.token }}` so zizmor runs its online checks.
+
+Require review of workflow changes by assigning `/.github/` to the org's maintainers team in `.github/CODEOWNERS`, such as `@podplane/maintainers`. The team needs write access to the repository.
 
 Use `.yaml` for YAML filenames.
 
 ## Go repositories
 
-Use the latest supported Go patch release consistently in `go.mod` and CI. CI should use `go-version-file: go.mod`.
+Pin the newest stable Go release, as listed at <https://go.dev/dl/?mode=json>, in `go.mod`, and have CI read it with `go-version-file: go.mod`. Update it as soon as a new release is published, without the 7-day wait: Go releases often fix security issues, and come from the Go team rather than a package registry. Dependabot can't do this, so check the list at least weekly.
+
+Applications put that version on the `go` line. Libraries put it on the `toolchain` line instead, and set the `go` line to the oldest Go release still supported (`oldstable`, such as `go 1.26.0`), because importers must use at least that version. Raise the `go` line when that release leaves support, or sooner if the code needs a newer Go. CI must also test libraries with `go-version: oldstable` and `GOTOOLCHAIN: local`.
 
 Pin Go development tools with `tool` directives in a separate `tools/go.mod` (module `<module>/tools`), never in the main `go.mod`, so tool dependencies don't take part in the module's own version selection or churn its `go.mod` and `go.sum`. Invoke them through a Makefile variable, `GOTOOL := go tool -modfile=tools/go.mod`, as `$(GOTOOL) golangci-lint run`, and have CI call the Make targets rather than tool-specific actions. Include `tools/go.sum` in `actions/setup-go`'s `cache-dependency-path`. Do not use `go install` or `go run <pkg>@<version>` for project tools.
 
