@@ -71,7 +71,9 @@ Use `.yaml` for YAML filenames.
 
 Use the latest supported Go patch release consistently in `go.mod` and CI. CI should use `go-version-file: go.mod`.
 
-Pin Go-native development tools with `tool` directives in `go.mod` and invoke them with `go tool`. Pin non-Go tools in setup scripts and CI.
+Pin Go development tools with `tool` directives in a separate `tools/go.mod` (module `<module>/tools`), never in the main `go.mod`, so tool dependencies don't take part in the module's own version selection or churn its `go.mod` and `go.sum`. Invoke them through a Makefile variable, `GOTOOL := go tool -modfile=tools/go.mod`, as `$(GOTOOL) golangci-lint run`, and have CI call the Make targets rather than tool-specific actions. Include `tools/go.sum` in `actions/setup-go`'s `cache-dependency-path`. Do not use `go install` or `go run <pkg>@<version>` for project tools.
+
+Pin non-Go development tools to exact versions in `mise.toml` at the repository root. `make setup` runs `mise install`, and CI installs the same versions with `jdx/mise-action`. Do not pin Go itself in mise; `go.mod` is its only source of truth. Repositories with no non-Go tools do not need `mise.toml`.
 
 Every executable must have `cmd/<binary>/main.go`. A single-binary repository may additionally provide a thin root `main.go` so users can run:
 
