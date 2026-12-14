@@ -242,28 +242,21 @@
     },
     "truster-dev/terraform-aws-truster": {
       // truster-tf-module-sync
-      "ruleset": { "bypass_apps": [4569649], "rules": { "pull_request": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": true } } },
-      "repository": { "codeowners": { "required": false } },
+      "ruleset": { "bypass_apps": [4569649] },
       "tag_ruleset": { "bypass_apps": [4569649] }
     },
     "truster-dev/terraform-google-truster": {
       // truster-tf-module-sync
-      "ruleset": { "bypass_apps": [4569649], "rules": { "pull_request": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": true } } },
-      "repository": { "codeowners": { "required": false } },
+      "ruleset": { "bypass_apps": [4569649] },
       "tag_ruleset": { "bypass_apps": [4569649] }
     },
-    // nstance's tf-sync workflow pushes with deploy keys.
-    // The four Terraform module repositories below and above are mirrors that
-    // sync workflows overwrite with rsync --delete, so they can't keep a
-    // CODEOWNERS file, and changes are reviewed in the source repository
+    // nstance's tf-sync workflow pushes with deploy keys
     "nstance-dev/terraform-aws-nstance": {
-      "ruleset": { "bypass_deploy_keys": true, "rules": { "pull_request": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": true } } },
-      "repository": { "codeowners": { "required": false } },
+      "ruleset": { "bypass_deploy_keys": true },
       "tag_ruleset": { "bypass_deploy_keys": true }
     },
     "nstance-dev/terraform-google-nstance": {
-      "ruleset": { "bypass_deploy_keys": true, "rules": { "pull_request": { "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false, "require_last_push_approval": true } } },
-      "repository": { "codeowners": { "required": false } },
+      "ruleset": { "bypass_deploy_keys": true },
       "tag_ruleset": { "bypass_deploy_keys": true }
     }
   }
