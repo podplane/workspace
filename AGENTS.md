@@ -49,7 +49,6 @@ When the user describes a cross-component task, map project names to repositorie
 - `podplane/components` — Helm charts and configuration for the in-cluster components (cert-manager, Cilium, CoreDNS, Traefik, Gateway API CRDs, AWS EBS CSI driver, etc.) that turn a bare Podplane Kubernetes cluster into a PaaS. Treat mentions of "components", "Helm charts", "Flux apps", "cluster add-ons", or specific bundled components (cert-manager, Cilium, CoreDNS, Traefik, trust-manager, snapshot controller, EBS CSI) in a Podplane context as likely referring here.
 - `podplane/registry` — Podplane Registry, a read-only OCI container registry backed by object storage. Treat mentions of "registry" or "Podplane Registry" as likely referring here.
 - `podplane/jool-builds` — prebuilt Jool kernel modules for Debian cloud kernels. Treat mentions of "Jool" or Jool kernel module builds as likely referring here.
-- `podplane/workers` — Cloudflare Workers monorepo for Podplane-related edge/background services.
 - `podplane/website` — current Podplane website.
 
 ### Netsy
