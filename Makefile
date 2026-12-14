@@ -14,7 +14,6 @@ REPOS := \
 	podplane/vmconfig \
 	podplane/components \
 	podplane/deps \
-	podplane/kube2iam-binaries \
 	podplane/jool-builds \
 	podplane/templates \
 	podplane/hello \
