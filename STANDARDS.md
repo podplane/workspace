@@ -50,7 +50,7 @@ Store the pre-commit hook at `scripts/git-hooks/pre-commit`. It must call `make 
 
 `precommit` should cover as much CI validation as possible while completing in under two seconds. Prefer formatting and fast lint checks; omit slow tests when necessary. It must not modify files.
 
-All contributor commits must comply with the Developer Certificate of Origin and include a `Signed-off-by` trailer, normally added with `git commit -s`. Every repository must keep a byte-for-byte copy of `podplane/podplane`'s canonical `scripts/git-hooks/commit-msg`. `make setup` must install both hooks under `.git/hooks`. DCO validation is provided by the shared GitHub DCO integration: require its status check on protected branches because local hooks can be bypassed, but do not duplicate DCO validation in a repository's `ci.yaml`.
+All contributor commits must comply with the Developer Certificate of Origin and include a `Signed-off-by` trailer, normally added with `git commit -s`. Every repository must keep a copy of `podplane/podplane`'s canonical `scripts/git-hooks/commit-msg` that matches it exactly apart from the license header, which names the repository's own project. `make setup` must install both hooks under `.git/hooks`. DCO validation is provided by the shared GitHub DCO integration: require its status check on protected branches because local hooks can be bypassed, but do not duplicate DCO validation in a repository's `ci.yaml`.
 
 ## GitHub Actions
 
@@ -68,11 +68,13 @@ Use `release.yaml` only for repositories that publish artifacts. Workflows must:
 - Avoid `pull_request_target` and `workflow_run`, and never run pull request code under them.
 - Use GitHub OIDC instead of long-lived credentials where supported.
 
-Lock actions with a [workflow lockfile](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles): run `gh actions-lock` (from `github/gh-actions-lock`) whenever a `uses:` line changes, and commit `.github/workflows/actions.lock` with the workflow. Don't edit it by hand or pin SHAs in workflows. It doesn't cover reusable workflows, actions used inside composite actions, or Docker images, so pin those by SHA or digest. CI must run `github/gh-actions-lock@verify/<version>`.
+Lock actions with a [workflow lockfile](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles): run `gh actions-lock` (from `github/gh-actions-lock`, with `gh` pinned in `mise.toml` and the extension pinned by `make setup` to the same version as the verify action) whenever a `uses:` line changes, and commit `.github/workflows/actions.lock` with the workflow. Don't edit it by hand or pin SHAs in workflows. It doesn't cover reusable workflows, actions used inside composite actions, or Docker images, so pin those by SHA or digest. CI must run `github/gh-actions-lock@verify/<version>`.
 
 Update dependencies with Dependabot (`.github/dependabot.yaml`) for every ecosystem the repository uses, including `gomod` for `/` and `/tools`. Set `cooldown: default-days: 7`, and wait the same 7 days before adopting any other release by hand, except Go itself (see Go repositories). If Dependabot can't update `mise.toml`, check its tools at least monthly and before each release.
 
 Lint workflows in `make lint` with [actionlint](https://github.com/rhysd/actionlint) (in `tools/go.mod`) and [zizmor](https://docs.zizmor.sh/) (in `mise.toml`). In CI, give the lint step `GH_TOKEN: ${{ github.token }}` so zizmor runs its online checks.
+
+Lint every shell script, including the git hooks, with [shellcheck](https://www.shellcheck.net/) in `make lint`, pinned in `mise.toml`. Run actionlint with shellcheck on its `PATH` (for example through `mise exec`), or it silently skips checking workflow `run:` steps.
 
 Require review of workflow changes by assigning `/.github/` to the org's maintainers team in `.github/CODEOWNERS`, such as `@podplane/maintainers`. The team needs write access to the repository.
 
