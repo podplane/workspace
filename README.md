@@ -20,4 +20,11 @@ The audit checks organization-level GitHub App requirements first, then prints a
 grouped result for each repository as soon as that repository finishes. It covers
 repository rulesets, DCO status-check requirements, release immutability, common
 repository feature toggles, repository visibility, pull request creation and
-merge settings, and web commit signoff.
+merge settings, web commit signoff, GitHub Actions permissions, security features
+(Dependabot, secret scanning, private vulnerability reporting, CodeQL) and
+CODEOWNERS. Reading some security settings needs admin access to the repository.
+
+[`contributors.json`](contributors.json) lists every contributor's GitHub handle and
+their teams: `contributors`, and optionally `maintainers`. The audit checks every org
+has those teams, named as in the policy's `organizations.teams`, with exactly those
+members.

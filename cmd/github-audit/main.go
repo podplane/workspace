@@ -2,15 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 type policy struct {
@@ -28,8 +32,19 @@ type repoPolicy struct {
 }
 
 type organizationPolicy struct {
-	DCOApp           *dcoAppPolicy           `json:"dco_app"`
+	DCOApp *dcoAppPolicy `json:"dco_app"`
+	// Teams maps each team in contributors.json to its GitHub team name
+	Teams            map[string]string       `json:"teams"`
 	RepositoryAccess *repositoryAccessPolicy `json:"repository_access"`
+}
+
+// contributorsFile is contributors.json: every Podplane contributor and the
+// teams they belong to in every org.
+type contributorsFile struct {
+	Contributors []struct {
+		GitHub string   `json:"github"`
+		Teams  []string `json:"teams"`
+	} `json:"contributors"`
 }
 
 type dcoAppPolicy struct {
@@ -45,6 +60,8 @@ type repositoryAccessPolicy struct {
 }
 
 type teamAccessPolicy struct {
+	// Team is a key of organizationPolicy.Teams, which sets Name
+	Team       string `json:"team"`
 	Name       string `json:"name"`
 	Slug       string `json:"slug"`
 	Permission string `json:"permission"`
@@ -57,6 +74,30 @@ type repositoryPolicy struct {
 	Releases      releasesPolicy     `json:"releases"`
 	PullRequests  pullRequestsPolicy `json:"pull_requests"`
 	Commits       commitsPolicy      `json:"commits"`
+	Actions       actionsPolicy      `json:"actions"`
+	Security      securityPolicy     `json:"security"`
+	CodeOwners    codeOwnersPolicy   `json:"codeowners"`
+}
+
+type actionsPolicy struct {
+	DefaultWorkflowPermissions   *string `json:"default_workflow_permissions"`
+	CanApprovePullRequestReviews *bool   `json:"can_approve_pull_request_reviews"`
+	SHAPinningRequired           *bool   `json:"sha_pinning_required"`
+	ForkPRApprovalPolicy         *string `json:"fork_pr_approval_policy"`
+	SelfHostedRunners            *bool   `json:"self_hosted_runners"`
+}
+
+type securityPolicy struct {
+	DependabotAlerts              *bool `json:"dependabot_alerts"`
+	DependabotSecurityUpdates     *bool `json:"dependabot_security_updates"`
+	SecretScanning                *bool `json:"secret_scanning"`
+	SecretScanningPushProtection  *bool `json:"secret_scanning_push_protection"`
+	PrivateVulnerabilityReporting *bool `json:"private_vulnerability_reporting"`
+	CodeScanningDefaultSetup      *bool `json:"code_scanning_default_setup"`
+}
+
+type codeOwnersPolicy struct {
+	Required *bool `json:"required"`
 }
 
 type featuresPolicy struct {
@@ -138,6 +179,51 @@ type repoInfo struct {
 	SquashMergeCommitTitle    string `json:"squash_merge_commit_title"`
 	SquashMergeCommitMessage  string `json:"squash_merge_commit_message"`
 	WebCommitSignoffRequired  bool   `json:"web_commit_signoff_required"`
+	// SecurityAndAnalysis is only returned to repository admins
+	SecurityAndAnalysis *struct {
+		DependabotSecurityUpdates    securityStatus `json:"dependabot_security_updates"`
+		SecretScanning               securityStatus `json:"secret_scanning"`
+		SecretScanningPushProtection securityStatus `json:"secret_scanning_push_protection"`
+	} `json:"security_and_analysis"`
+}
+
+type securityStatus struct {
+	Status string `json:"status"`
+}
+
+func (s securityStatus) enabled() bool { return s.Status == "enabled" }
+
+type actionsPermissions struct {
+	SHAPinningRequired bool `json:"sha_pinning_required"`
+}
+
+type workflowPermissions struct {
+	DefaultWorkflowPermissions   string `json:"default_workflow_permissions"`
+	CanApprovePullRequestReviews bool   `json:"can_approve_pull_request_reviews"`
+}
+
+type forkPRApproval struct {
+	ApprovalPolicy string `json:"approval_policy"`
+}
+
+type runners struct {
+	TotalCount int `json:"total_count"`
+}
+
+type enabledSetting struct {
+	Enabled bool `json:"enabled"`
+}
+
+type codeScanningDefaultSetup struct {
+	State string `json:"state"`
+}
+
+type codeOwnersErrors struct {
+	Errors []struct {
+		Line    int    `json:"line"`
+		Kind    string `json:"kind"`
+		Message string `json:"message"`
+	} `json:"errors"`
 }
 
 type immutableReleases struct {
@@ -163,6 +249,10 @@ type repoTeam struct {
 }
 
 type repoCollaborator struct {
+	Login string `json:"login"`
+}
+
+type teamMember struct {
 	Login string `json:"login"`
 }
 
@@ -193,17 +283,22 @@ type rule struct {
 func main() {
 	policyPath := flag.String("policy", "github-policy.jsonc", "path to GitHub audit policy")
 	makefilePath := flag.String("makefile", "Makefile", "path to Makefile containing REPOS")
+	contributorsPath := flag.String("contributors", "contributors.json", "path to contributors and their teams")
 	flag.Parse()
 
-	if err := run(*policyPath, *makefilePath); err != nil {
+	if err := run(*policyPath, *makefilePath, *contributorsPath); err != nil {
 		fmt.Fprintf(os.Stderr, "github-audit: %v\n", err)
 		os.Exit(2)
 	}
 }
 
 // run loads policy and repository inventory, audits organizations and repositories, and prints the summary report.
-func run(policyPath, makefilePath string) error {
+func run(policyPath, makefilePath, contributorsPath string) error {
 	pol, err := loadPolicy(policyPath)
+	if err != nil {
+		return err
+	}
+	teamMembers, err := loadContributors(contributorsPath, pol.Organizations.Teams)
 	if err != nil {
 		return err
 	}
@@ -223,7 +318,7 @@ func run(policyPath, makefilePath string) error {
 	orgFailures := 0
 	orgErrors := 0
 	for _, org := range orgs {
-		issues, err := auditOrg(org, repoGroups[org], pol.Organizations)
+		issues, err := auditOrg(org, repoGroups[org], pol.Organizations, teamMembers)
 		if err != nil {
 			orgErrors++
 			printResult("ERR", "org/"+org, []string{err.Error()})
@@ -300,6 +395,13 @@ func loadPolicy(path string) (policy, error) {
 	if pol.Organizations.RepositoryAccess != nil {
 		for i := range pol.Organizations.RepositoryAccess.Teams {
 			team := &pol.Organizations.RepositoryAccess.Teams[i]
+			if team.Team != "" {
+				name, ok := pol.Organizations.Teams[team.Team]
+				if !ok {
+					return policy{}, fmt.Errorf("repository_access team %q isn't in organizations.teams", team.Team)
+				}
+				team.Name = name
+			}
 			if team.Slug == "" {
 				team.Slug = teamSlug(team.Name)
 			}
@@ -319,6 +421,41 @@ func loadPolicy(path string) (policy, error) {
 		pol.Ruleset.Required = boolPtr(true)
 	}
 	return pol, nil
+}
+
+// loadContributors reads contributors.json and returns each team's members, by the team's key
+// in teams. Every contributor must be in the contributors team.
+func loadContributors(path string, teams map[string]string) (map[string][]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read contributors: %w", err)
+	}
+	var file contributorsFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	members := map[string][]string{}
+	for team := range teams {
+		members[team] = nil
+	}
+	seen := map[string]bool{}
+	for _, c := range file.Contributors {
+		login := strings.ToLower(c.GitHub)
+		if login == "" || seen[login] {
+			return nil, fmt.Errorf("%s: empty or duplicate github handle %q", path, c.GitHub)
+		}
+		seen[login] = true
+		if !slices.Contains(c.Teams, "contributors") {
+			return nil, fmt.Errorf("%s: %s isn't in the contributors team", path, c.GitHub)
+		}
+		for _, team := range c.Teams {
+			if _, ok := teams[team]; !ok {
+				return nil, fmt.Errorf("%s: %s is in team %q, which isn't in organizations.teams", path, c.GitHub, team)
+			}
+			members[team] = append(members[team], login)
+		}
+	}
+	return members, nil
 }
 
 // loadRepos extracts the managed GitHub repository list from the Makefile REPOS block.
@@ -465,6 +602,42 @@ func mergeRepositoryPolicy(base, override repositoryPolicy) repositoryPolicy {
 	if override.Commits.WebCommitSignoffRequired != nil {
 		base.Commits.WebCommitSignoffRequired = override.Commits.WebCommitSignoffRequired
 	}
+	if override.Actions.DefaultWorkflowPermissions != nil {
+		base.Actions.DefaultWorkflowPermissions = override.Actions.DefaultWorkflowPermissions
+	}
+	if override.Actions.CanApprovePullRequestReviews != nil {
+		base.Actions.CanApprovePullRequestReviews = override.Actions.CanApprovePullRequestReviews
+	}
+	if override.Actions.SHAPinningRequired != nil {
+		base.Actions.SHAPinningRequired = override.Actions.SHAPinningRequired
+	}
+	if override.Actions.ForkPRApprovalPolicy != nil {
+		base.Actions.ForkPRApprovalPolicy = override.Actions.ForkPRApprovalPolicy
+	}
+	if override.Actions.SelfHostedRunners != nil {
+		base.Actions.SelfHostedRunners = override.Actions.SelfHostedRunners
+	}
+	if override.Security.DependabotAlerts != nil {
+		base.Security.DependabotAlerts = override.Security.DependabotAlerts
+	}
+	if override.Security.DependabotSecurityUpdates != nil {
+		base.Security.DependabotSecurityUpdates = override.Security.DependabotSecurityUpdates
+	}
+	if override.Security.SecretScanning != nil {
+		base.Security.SecretScanning = override.Security.SecretScanning
+	}
+	if override.Security.SecretScanningPushProtection != nil {
+		base.Security.SecretScanningPushProtection = override.Security.SecretScanningPushProtection
+	}
+	if override.Security.PrivateVulnerabilityReporting != nil {
+		base.Security.PrivateVulnerabilityReporting = override.Security.PrivateVulnerabilityReporting
+	}
+	if override.Security.CodeScanningDefaultSetup != nil {
+		base.Security.CodeScanningDefaultSetup = override.Security.CodeScanningDefaultSetup
+	}
+	if override.CodeOwners.Required != nil {
+		base.CodeOwners.Required = override.CodeOwners.Required
+	}
 	return base
 }
 
@@ -523,18 +696,60 @@ func auditRepo(repo string, pol repoPolicy) ([]string, error) {
 }
 
 // auditOrg checks organization-level GitHub App installation and repository access requirements.
-func auditOrg(org string, repos []string, pol organizationPolicy) ([]string, error) {
+func auditOrg(org string, repos []string, pol organizationPolicy, teamMembers map[string][]string) ([]string, error) {
 	var issues []string
 	appIssues, err := auditOrgApp(org, pol)
 	if err != nil {
 		return nil, err
 	}
 	issues = append(issues, appIssues...)
+	teamIssues, err := auditOrgTeams(org, pol.Teams, teamMembers)
+	if err != nil {
+		return nil, err
+	}
+	issues = append(issues, teamIssues...)
 	accessIssues, err := auditOrgRepositoryAccess(repos, pol.RepositoryAccess)
 	if err != nil {
 		return nil, err
 	}
 	issues = append(issues, accessIssues...)
+	return issues, nil
+}
+
+// auditOrgTeams checks the org has each team in teams, with exactly the members contributors.json
+// lists for it.
+func auditOrgTeams(org string, teams map[string]string, teamMembers map[string][]string) ([]string, error) {
+	var issues []string
+	for _, key := range slices.Sorted(maps.Keys(teams)) {
+		name := teams[key]
+		slug := teamSlug(name)
+		if _, found, err := ghJSONOptional[json.RawMessage]("/orgs/" + org + "/teams/" + slug); err != nil {
+			return nil, err
+		} else if !found {
+			issues = append(issues, fmt.Sprintf("missing team %q", name))
+			continue
+		}
+		members, err := ghJSON[[]teamMember]("/orgs/" + org + "/teams/" + slug + "/members?per_page=100")
+		if err != nil {
+			return nil, err
+		}
+		got := map[string]bool{}
+		for _, m := range members {
+			got[strings.ToLower(m.Login)] = true
+		}
+		want := map[string]bool{}
+		for _, login := range teamMembers[key] {
+			want[login] = true
+			if !got[login] {
+				issues = append(issues, fmt.Sprintf("team %q is missing member %q", name, login))
+			}
+		}
+		for _, m := range members {
+			if !want[strings.ToLower(m.Login)] {
+				issues = append(issues, fmt.Sprintf("team %q has member %q, who isn't in contributors.json for it", name, m.Login))
+			}
+		}
+	}
 	return issues, nil
 }
 
@@ -643,6 +858,108 @@ func auditRepositorySettings(repo string, info repoInfo, pol repositoryPolicy) [
 		} else {
 			issues = appendBoolIssue(issues, "repository.releases.immutable", immutable, pol.Releases.Immutable)
 		}
+	}
+	issues = append(issues, auditActions(repo, pol.Actions)...)
+	issues = append(issues, auditSecurity(repo, info, pol.Security)...)
+	issues = append(issues, auditCodeOwners(repo, pol.CodeOwners)...)
+	return issues
+}
+
+// auditActions compares the repository's effective GitHub Actions settings, which include any
+// organization policy, against policy.
+func auditActions(repo string, pol actionsPolicy) []string {
+	var issues []string
+	if pol.SHAPinningRequired != nil {
+		perms, err := ghJSON[actionsPermissions]("/repos/" + repo + "/actions/permissions")
+		if err != nil {
+			issues = append(issues, "repository.actions.sha_pinning_required: "+err.Error())
+		} else {
+			issues = appendBoolIssue(issues, "repository.actions.sha_pinning_required", perms.SHAPinningRequired, pol.SHAPinningRequired)
+		}
+	}
+	if pol.DefaultWorkflowPermissions != nil || pol.CanApprovePullRequestReviews != nil {
+		perms, err := ghJSON[workflowPermissions]("/repos/" + repo + "/actions/permissions/workflow")
+		if err != nil {
+			issues = append(issues, "repository.actions workflow permissions: "+err.Error())
+		} else {
+			issues = appendStringIssue(issues, "repository.actions.default_workflow_permissions", perms.DefaultWorkflowPermissions, pol.DefaultWorkflowPermissions)
+			issues = appendBoolIssue(issues, "repository.actions.can_approve_pull_request_reviews", perms.CanApprovePullRequestReviews, pol.CanApprovePullRequestReviews)
+		}
+	}
+	if pol.ForkPRApprovalPolicy != nil {
+		approval, err := ghJSON[forkPRApproval]("/repos/" + repo + "/actions/permissions/fork-pr-contributor-approval")
+		if err != nil {
+			issues = append(issues, "repository.actions.fork_pr_approval_policy: "+err.Error())
+		} else {
+			issues = appendStringIssue(issues, "repository.actions.fork_pr_approval_policy", approval.ApprovalPolicy, pol.ForkPRApprovalPolicy)
+		}
+	}
+	if pol.SelfHostedRunners != nil {
+		list, err := ghJSON[runners]("/repos/" + repo + "/actions/runners")
+		if err != nil {
+			issues = append(issues, "repository.actions.self_hosted_runners: "+err.Error())
+		} else {
+			issues = appendBoolIssue(issues, "repository.actions.self_hosted_runners", list.TotalCount > 0, pol.SelfHostedRunners)
+		}
+	}
+	return issues
+}
+
+// auditSecurity compares the repository's security features against policy.
+func auditSecurity(repo string, info repoInfo, pol securityPolicy) []string {
+	var issues []string
+	if pol.DependabotAlerts != nil {
+		enabled, err := ghExists("/repos/" + repo + "/vulnerability-alerts")
+		if err != nil {
+			issues = append(issues, "repository.security.dependabot_alerts: "+err.Error())
+		} else {
+			issues = appendBoolIssue(issues, "repository.security.dependabot_alerts", enabled, pol.DependabotAlerts)
+		}
+	}
+	if pol.DependabotSecurityUpdates != nil || pol.SecretScanning != nil || pol.SecretScanningPushProtection != nil {
+		if sa := info.SecurityAndAnalysis; sa == nil {
+			issues = append(issues, "repository.security: security_and_analysis is unavailable; it needs admin access to the repository")
+		} else {
+			issues = appendBoolIssue(issues, "repository.security.dependabot_security_updates", sa.DependabotSecurityUpdates.enabled(), pol.DependabotSecurityUpdates)
+			issues = appendBoolIssue(issues, "repository.security.secret_scanning", sa.SecretScanning.enabled(), pol.SecretScanning)
+			issues = appendBoolIssue(issues, "repository.security.secret_scanning_push_protection", sa.SecretScanningPushProtection.enabled(), pol.SecretScanningPushProtection)
+		}
+	}
+	if pol.PrivateVulnerabilityReporting != nil {
+		reporting, err := ghJSON[enabledSetting]("/repos/" + repo + "/private-vulnerability-reporting")
+		if err != nil {
+			issues = append(issues, "repository.security.private_vulnerability_reporting: "+err.Error())
+		} else {
+			issues = appendBoolIssue(issues, "repository.security.private_vulnerability_reporting", reporting.Enabled, pol.PrivateVulnerabilityReporting)
+		}
+	}
+	if pol.CodeScanningDefaultSetup != nil {
+		setup, err := ghJSON[codeScanningDefaultSetup]("/repos/" + repo + "/code-scanning/default-setup")
+		if err != nil {
+			issues = append(issues, "repository.security.code_scanning_default_setup: "+err.Error())
+		} else {
+			issues = appendBoolIssue(issues, "repository.security.code_scanning_default_setup", setup.State == "configured", pol.CodeScanningDefaultSetup)
+		}
+	}
+	return issues
+}
+
+// auditCodeOwners checks the repository has a CODEOWNERS file that GitHub can apply. GitHub
+// ignores owners it can't resolve, such as teams without write access.
+func auditCodeOwners(repo string, pol codeOwnersPolicy) []string {
+	if pol.Required == nil || !*pol.Required {
+		return nil
+	}
+	result, found, err := ghJSONOptional[codeOwnersErrors]("/repos/" + repo + "/codeowners/errors")
+	if err != nil {
+		return []string{"repository.codeowners: " + err.Error()}
+	}
+	if !found {
+		return []string{"repository.codeowners: no CODEOWNERS file"}
+	}
+	var issues []string
+	for _, e := range result.Errors {
+		issues = append(issues, fmt.Sprintf("repository.codeowners: line %d: %s", e.Line, e.Kind))
 	}
 	return issues
 }
@@ -914,8 +1231,7 @@ func excludesDefaultBranch(excludes []string, defaultBranch string) bool {
 // ghJSON calls a read-only GitHub API endpoint with gh and decodes its JSON response.
 func ghJSON[T any](endpoint string) (T, error) {
 	var zero T
-	cmd := exec.Command("gh", "api", "--paginate", endpoint)
-	out, err := cmd.CombinedOutput()
+	out, err := ghAPI("--paginate", endpoint)
 	if err != nil {
 		return zero, fmt.Errorf("gh api %s failed: %s", endpoint, strings.TrimSpace(string(out)))
 	}
@@ -930,8 +1246,7 @@ func ghJSON[T any](endpoint string) (T, error) {
 // ghJSONOptional calls a GitHub API endpoint where a 404 means the feature is disabled or absent.
 func ghJSONOptional[T any](endpoint string) (T, bool, error) {
 	var zero T
-	cmd := exec.Command("gh", "api", endpoint)
-	out, err := cmd.CombinedOutput()
+	out, err := ghAPI(endpoint)
 	if err != nil {
 		text := strings.TrimSpace(string(out))
 		if strings.Contains(text, "HTTP 404") || strings.Contains(strings.ToLower(text), "not found") {
@@ -945,6 +1260,31 @@ func ghJSONOptional[T any](endpoint string) (T, bool, error) {
 		return zero, false, fmt.Errorf("decode gh api %s: %w", endpoint, err)
 	}
 	return value, true, nil
+}
+
+// ghAPI runs gh api with args, giving up after a minute so one stalled request can't hang the audit.
+func ghAPI(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "gh", append([]string{"api"}, args...)...).CombinedOutput()
+	if ctx.Err() != nil {
+		// Callers report out, so say why it's cut short
+		out = append(out, " (timed out after a minute)"...)
+	}
+	return out, err
+}
+
+// ghExists calls a GitHub API endpoint that answers 204 when a feature is on and 404 when it's off.
+func ghExists(endpoint string) (bool, error) {
+	out, err := ghAPI("--silent", endpoint)
+	if err == nil {
+		return true, nil
+	}
+	text := strings.TrimSpace(string(out))
+	if strings.Contains(text, "HTTP 404") {
+		return false, nil
+	}
+	return false, fmt.Errorf("gh api %s failed: %s", endpoint, text)
 }
 
 // stripJSONComments removes line and block comments from JSONC while preserving string contents.

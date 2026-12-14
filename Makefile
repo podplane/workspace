@@ -232,4 +232,4 @@ clone:
 github-audit:
 	@command -v go >/dev/null || { echo "go is required" >&2; exit 2; }
 	@command -v gh >/dev/null || { echo "gh is required; install GitHub CLI and run 'gh auth login'" >&2; exit 2; }
-	@go run ./cmd/github-audit -policy github-policy.jsonc -makefile Makefile
+	@go run ./cmd/github-audit -policy github-policy.jsonc -makefile Makefile -contributors contributors.json
