@@ -88,6 +88,7 @@ Use `.yaml` for YAML filenames.
 
 - `Contributors` and `Maintainers` teams in its org with write access, and members matching [`contributors.json`](contributors.json).
 - A default branch ruleset that requires code owner review, and a tag ruleset that stops anyone creating, moving or deleting `v*` tags.
+- Every job that runs on pull requests required as a status check, so auto-merge waits for it. Don't require a job whose workflow has path filters: when it doesn't run, the pull request waits forever.
 - Only the policy's `bypass_users`, currently `ryan0x44`, able to bypass either ruleset.
 - A read-only default `GITHUB_TOKEN`, with workflows unable to approve pull requests.
 - Actions required to be pinned to commit SHAs, which lockfiles satisfy.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,11 +12,14 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 type policy struct {
@@ -740,6 +744,7 @@ func auditRepo(repo string, pol repoPolicy, teams map[string]string, userIDs map
 
 	// Report the closest matching ruleset's issues
 	bestIssues := []string{"no matching active branch ruleset protects the default branch"}
+	var best ruleset
 	matched := false
 	for _, rs := range rulesets {
 		if rs.Target != pol.Ruleset.Target {
@@ -748,10 +753,13 @@ func auditRepo(repo string, pol repoPolicy, teams map[string]string, userIDs map
 		rsIssues := auditRuleset(rs, info.DefaultBranch, *pol.Ruleset)
 		rsIssues = append(rsIssues, auditBypass(rs, pol.Ruleset.bypassPolicy, false, userIDs)...)
 		if !matched || len(rsIssues) < len(bestIssues) {
-			bestIssues, matched = rsIssues, true
+			bestIssues, best, matched = rsIssues, rs, true
 		}
 	}
 	issues = append(issues, bestIssues...)
+	if matched && pol.Ruleset.Rules.RequiredStatusChecks != nil {
+		issues = append(issues, auditWorkflowChecks(repo, info.DefaultBranch, best, *pol.Ruleset.Rules.RequiredStatusChecks)...)
+	}
 	issues = append(issues, auditTagRuleset(rulesets, *pol.TagRuleset, userIDs)...)
 	return issues, nil
 }
@@ -1265,6 +1273,190 @@ func auditRequiredStatusChecksRule(label string, params map[string]any, pol requ
 		}
 	}
 	return issues
+}
+
+// actionsAppID is the GitHub Actions app, which reports workflow jobs as checks.
+const actionsAppID = 15368
+
+// workflowFile is the part of a workflow file that decides which checks it reports.
+type workflowFile struct {
+	On   any                    `yaml:"on"`
+	Jobs map[string]workflowJob `yaml:"jobs"`
+}
+
+type workflowJob struct {
+	Name     string `yaml:"name"`
+	Uses     string `yaml:"uses"`
+	Strategy struct {
+		Matrix any `yaml:"matrix"`
+	} `yaml:"strategy"`
+}
+
+// prCheck is a check that a workflow job reports on pull requests to the default branch.
+type prCheck struct {
+	name string
+	file string
+	// expanded is set for matrix jobs and reusable workflow calls, whose checks are
+	// named "<name> (<matrix values>)" or "<name> / <called job>"
+	expanded bool
+	// filtered is set when path filters can stop the workflow running, so the check
+	// never reports and a pull request requiring it waits forever
+	filtered bool
+}
+
+func (c prCheck) reports(check string) bool {
+	if check == c.name {
+		return true
+	}
+	return c.expanded && (strings.HasPrefix(check, c.name+" (") || strings.HasPrefix(check, c.name+" / "))
+}
+
+// auditWorkflowChecks compares the ruleset's required checks with the jobs that run on pull requests
+// to the default branch. It reports required checks no job reports, required checks that path filters
+// can stop reporting, and pull request jobs that aren't required.
+func auditWorkflowChecks(repo, defaultBranch string, rs ruleset, pol requiredStatusChecksPolicy) []string {
+	label := rs.Name
+	if label == "" {
+		label = fmt.Sprintf("ruleset %d", rs.ID)
+	}
+	checks, err := pullRequestChecks(repo, defaultBranch)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: workflows: %v", label, err)}
+	}
+	required := requiredActionsChecks(rs, pol)
+	var issues []string
+	for _, name := range required {
+		i := slices.IndexFunc(checks, func(c prCheck) bool { return c.reports(name) })
+		switch {
+		case i < 0:
+			issues = append(issues, fmt.Sprintf("%s: required check %q isn't reported by any pull request job", label, name))
+		case checks[i].filtered:
+			issues = append(issues, fmt.Sprintf("%s: required check %q comes from %s, whose path filters can stop it reporting", label, name, checks[i].file))
+		}
+	}
+	for _, c := range checks {
+		if !c.filtered && !slices.ContainsFunc(required, c.reports) {
+			issues = append(issues, fmt.Sprintf("%s: pull request job %q in %s isn't a required check", label, c.name, c.file))
+		}
+	}
+	return issues
+}
+
+// requiredActionsChecks returns the ruleset's required checks that GitHub Actions could report,
+// leaving out checks from other apps, such as DCO, and the checks the policy requires.
+func requiredActionsChecks(rs ruleset, pol requiredStatusChecksPolicy) []string {
+	var checks []string
+	for _, r := range rs.Rules {
+		if r.Type != "required_status_checks" {
+			continue
+		}
+		raw, _ := r.Parameters["required_status_checks"].([]any)
+		for _, item := range raw {
+			v, _ := item.(map[string]any)
+			name, _ := v["context"].(string)
+			if app, ok := v["integration_id"].(float64); ok && app != actionsAppID {
+				continue
+			}
+			if name != "" && !slices.Contains(pol.Checks, name) {
+				checks = append(checks, name)
+			}
+		}
+	}
+	return checks
+}
+
+// pullRequestChecks reads the workflows on ref and returns the checks their jobs report on pull
+// requests to ref.
+func pullRequestChecks(repo, ref string) ([]prCheck, error) {
+	files, found, err := ghJSONOptional[[]struct {
+		Name string `json:"name"`
+		Path string `json:"path"`
+	}]("/repos/" + repo + "/contents/.github/workflows?ref=" + ref)
+	if err != nil || !found {
+		return nil, err
+	}
+	var checks []prCheck
+	for _, f := range files {
+		if !strings.HasSuffix(f.Name, ".yml") && !strings.HasSuffix(f.Name, ".yaml") {
+			continue
+		}
+		file, err := ghJSON[struct {
+			Content string `json:"content"`
+		}]("/repos/" + repo + "/contents/" + f.Path + "?ref=" + ref)
+		if err != nil {
+			return nil, err
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(file.Content, "\n", ""))
+		if err != nil {
+			return nil, fmt.Errorf("decode %s: %w", f.Name, err)
+		}
+		var wf workflowFile
+		if err := yaml.Unmarshal(data, &wf); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", f.Name, err)
+		}
+		runs, filtered := wf.pullRequestTrigger(ref)
+		if !runs {
+			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(wf.Jobs)) {
+			job := wf.Jobs[id]
+			checks = append(checks, prCheck{
+				name:     cmp.Or(job.Name, id),
+				file:     f.Name,
+				expanded: job.Strategy.Matrix != nil || job.Uses != "",
+				filtered: filtered,
+			})
+		}
+	}
+	return checks, nil
+}
+
+// pullRequestTrigger reports whether the workflow runs on pull requests to branch, and whether
+// path filters can stop it running.
+func (wf workflowFile) pullRequestTrigger(branch string) (runs, filtered bool) {
+	events := []string{"pull_request", "pull_request_target"}
+	switch on := wf.On.(type) {
+	case string:
+		return slices.Contains(events, on), false
+	case []any:
+		return slices.ContainsFunc(on, func(e any) bool {
+			s, _ := e.(string)
+			return slices.Contains(events, s)
+		}), false
+	case map[string]any:
+		for _, event := range events {
+			v, ok := on[event]
+			if !ok {
+				continue
+			}
+			filter, _ := v.(map[string]any)
+			if !branchFilterMatches(filter, branch) {
+				continue
+			}
+			_, paths := filter["paths"]
+			_, ignore := filter["paths-ignore"]
+			return true, paths || ignore
+		}
+	}
+	return false, false
+}
+
+// branchFilterMatches reports whether a pull request event's branches and branches-ignore
+// filters let it run for pull requests to branch.
+func branchFilterMatches(filter map[string]any, branch string) bool {
+	matches := func(key string) bool {
+		patterns, _ := filter[key].([]any)
+		return slices.ContainsFunc(patterns, func(p any) bool {
+			s, _ := p.(string)
+			// Approximates GitHub's globs, where ** also matches /
+			ok, _ := path.Match(strings.ReplaceAll(s, "**", "*"), branch)
+			return ok
+		})
+	}
+	if _, ok := filter["branches"]; ok {
+		return matches("branches")
+	}
+	return !matches("branches-ignore")
 }
 
 // appendBoolIssue appends a standard mismatch message when a boolean policy is set and not met.

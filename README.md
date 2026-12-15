@@ -18,7 +18,8 @@ official `gh` CLI, so you should run `gh auth login` first.
 
 The audit checks organization-level GitHub App requirements first, then prints a
 grouped result for each repository as soon as that repository finishes. It covers
-repository rulesets, DCO status-check requirements, release immutability, common
+repository rulesets, required status checks (DCO, plus every job that runs on pull
+requests, read from the repository's workflows), release immutability, common
 repository feature toggles, repository visibility, pull request creation and
 merge settings, web commit signoff, GitHub Actions permissions, security features
 (Dependabot, secret scanning, private vulnerability reporting, CodeQL) and
