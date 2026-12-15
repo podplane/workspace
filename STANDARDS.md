@@ -56,7 +56,7 @@ All contributor commits must comply with the Developer Certificate of Origin and
 
 Every code repository must have `.github/workflows/ci.yaml`. CI must run on pull requests and pushes to the default branch and perform all applicable formatting, linting, generation, validation, build, and test checks. Reuse Make targets rather than duplicating commands.
 
-Name workflow jobs in kebab-case, such as `lint-and-test`, and treat job IDs as stable: a required status check matches a job's ID by name, so renaming a job breaks the check until its ruleset is updated too.
+Name workflow jobs in kebab-case, such as `lint-and-test`, and don't set a job `name:`, so each check reports as its job ID. Treat job IDs as stable: required status checks match them by name, so renaming a job breaks the check until its ruleset is updated too.
 
 Use `release.yaml` only for repositories that publish artifacts. Workflows must:
 
