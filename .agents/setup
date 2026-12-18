@@ -22,6 +22,15 @@ done_step() { printf '    done in %ss\n' "$((SECONDS - step_start))"; }
 export PATH="$bin_dir:$shims_dir:$PATH"
 export MISE_YES=1
 
+# System packages that some repositories' `make setup` requires and mise does
+# not provide: rsync for vmconfig, and qemu-img for podplane.
+step "system packages"
+if ! command -v rsync >/dev/null || ! command -v qemu-img >/dev/null; then
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rsync qemu-utils
+fi
+done_step
+
 step "mise $MISE_VERSION"
 if [[ "$(mise --version 2>/dev/null | awk '{print $1}')" != "$MISE_VERSION" ]]; then
   tmp="$(mktemp -d)"
