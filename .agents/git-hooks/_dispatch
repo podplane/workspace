@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Global git hook dispatcher.
+#
+# Installed via `git config --global core.hooksPath`, this script runs in
+# place of every per-repo hook. It re-invokes the hook that git would have
+# run otherwise, so setting core.hooksPath globally doesn't silently
+# disable a repository's own hooks.
+#
+# Lookup order for the "real" hook:
+#   1. <git-dir>/hooks/<name>                  (the repo's built-in dir)
+#   2. core.hooksPath in local or worktree config (if it points elsewhere)
+#
+# This directory itself is skipped to avoid infinite recursion.
+
+hook_name=$(basename "$0")
+self_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
+
+try_hook() {
+    local candidate=$1
+    shift
+    [ -n "$candidate" ] || return 1
+    [ -x "$candidate" ] || return 1
+    local abs_dir
+    abs_dir=$(cd -- "$(dirname -- "$candidate")" 2>/dev/null && pwd -P) || return 1
+    [ "$abs_dir" = "$self_dir" ] && return 1
+    # For hooks where we run additional checks afterwards, don't exec.
+    case "$hook_name" in
+        commit-msg) "$candidate" "$@" || exit $?; return 0 ;;
+        post-commit) "$candidate" "$@"; return 0 ;;
+    esac
+    exec "$candidate" "$@"
+}
+
+# 1. The repo's standard <git-dir>/hooks/ directory.
+if git_dir=$(git rev-parse --git-dir 2>/dev/null); then
+    try_hook "$git_dir/hooks/$hook_name" "$@"
+fi
+
+# 2. A repo-local or worktree-scoped core.hooksPath that's not us.
+for scope in local worktree; do
+    if local_hooks_dir=$(git config --$scope --get core.hooksPath 2>/dev/null); then
+        case "$local_hooks_dir" in
+            "~"|"~/"*) local_hooks_dir="${HOME}${local_hooks_dir#\~}" ;;
+        esac
+        try_hook "$local_hooks_dir/$hook_name" "$@"
+    fi
+done
+
+# For commit-msg, enforce a Signed-off-by trailer matching the configured user.
+# Skip the check in the chezmoi source repo, since chezmoi's autoCommit can't
+# easily produce a sign-off trailer.
+if [ "$hook_name" = "commit-msg" ]; then
+    toplevel=$(git rev-parse --show-toplevel 2>/dev/null)
+    chezmoi_src=$(command -v chezmoi >/dev/null && chezmoi source-path 2>/dev/null || true)
+    if [ -n "$toplevel" ] && [ -n "$chezmoi_src" ] && [ "$toplevel" = "$chezmoi_src" ]; then
+        exit 0
+    fi
+    # Skip podplane/components `make git-sync`, which auto-commits into a
+    # shadow worktree under a dedicated automation identity.
+    if [ "$(git config user.email 2>/dev/null)" = "git-sync@podplane.local" ]; then
+        exit 0
+    fi
+    msg_file=$1
+    expected="Signed-off-by: $(git config user.name) <$(git config user.email)>"
+    if ! grep -v '^#' "$msg_file" | grep -qxF "$expected"; then
+        echo "[global git hooks: $self_dir/$hook_name]" >&2
+        echo "commit-msg: missing sign-off trailer. Expected:" >&2
+        echo "  $expected" >&2
+        echo "Use 'git commit -s' to add it automatically." >&2
+        exit 1
+    fi
+fi
+
+# For post-commit, warn (but don't fail) if HEAD isn't a verified signature.
+if [ "$hook_name" = "post-commit" ]; then
+    if ! git verify-commit HEAD >/dev/null 2>&1; then
+        echo "[global git hooks: $self_dir/$hook_name]" >&2
+        echo "post-commit: HEAD ($(git rev-parse --short HEAD)) is not signed or signature is not verifiable." >&2
+        echo "Fix with: git commit --amend --no-edit -S" >&2
+    fi
+fi
+
+# No hook found — succeed silently, matching git's default behaviour.
+exit 0

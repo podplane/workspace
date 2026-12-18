@@ -33,6 +33,7 @@ Use this repo's `Makefile` as the source of truth for the current managed reposi
 - Agents must never perform mutating git operations unless the user explicitly asks for that specific action and approval has been confirmed immediately beforehand.
 - Mutating git operations include staging or unstaging files, committing, amending, rebasing, merging, resetting, checking out branches or files, restoring files, cleaning untracked files, applying stashes, creating/deleting branches or tags, and pushing.
 - Never alter the user's index or working tree state as a convenience step. For example, do not unstage staged changes unless the user explicitly asked for that unstaging and confirmed approval.
+- Commit with `git commit -s` so every commit has the `Signed-off-by` trailer that STANDARDS.md requires.
 - Read-only git operations such as `git status`, `git diff`, `git log`, and `git show` are allowed.
 
 ## Cross-Project Orientation

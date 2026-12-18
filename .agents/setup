@@ -41,6 +41,33 @@ done_step
 profile_line="export PATH=\"$bin_dir:$shims_dir:\$PATH\""
 grep -Fqx "$profile_line" "$HOME/.bash_profile" 2>/dev/null || printf '\n%s\n' "$profile_line" >>"$HOME/.bash_profile"
 
+# Global git hooks: every hook runs _dispatch, which runs the repository's own
+# hook and then rejects any commit without a Signed-off-by trailer, so no
+# commit skips `git commit -s` even in repositories without a commit-msg hook.
+# Amp rewrites ~/.gitconfig when the orb starts, so this uses
+# ~/.config/git/config, which git also reads as global config.
+step "global git hooks"
+git_dir="$HOME/.config/git"
+mkdir -p "$git_dir/hooks"
+install -m 0755 "$repo_root/.agents/git-hooks/_dispatch" "$git_dir/hooks/_dispatch"
+for hook in applypatch-msg pre-applypatch post-applypatch pre-commit \
+  pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase \
+  post-checkout post-merge pre-push post-rewrite pre-auto-gc sendemail-validate; do
+  ln -sfn _dispatch "$git_dir/hooks/$hook"
+done
+cat >"$git_dir/config" <<EOF
+[init]
+	defaultBranch = main
+[core]
+	hooksPath = $git_dir/hooks
+[filter "lfs"]
+	clean = git-lfs clean -- %f
+	smudge = git-lfs smudge -- %f
+	process = git-lfs filter-process
+	required = true
+EOF
+done_step
+
 repos=("$repo_root")
 for dir in "$repos_dir"/*/; do
   repos+=("${dir%/}")
@@ -72,5 +99,15 @@ mise reshim
 for mod in "${go_mods[@]}"; do
   step "Go modules for ${mod#"$(dirname "$repo_root")/"}"
   (cd "$(dirname "$mod")" && go mod download)
+  done_step
+done
+
+# Each repository's `make setup` installs its own git hooks. Some targets first
+# check for tools the orb lacks and stop, so a failure only warns; the global
+# hooks above still enforce sign-off.
+for dir in "${repos[@]}"; do
+  [[ -f "$dir/Makefile" ]] && make -C "$dir" -n setup >/dev/null 2>&1 || continue
+  step "make setup for $(basename "$dir")"
+  make -C "$dir" setup </dev/null || echo "    warning: make setup failed for $(basename "$dir")"
   done_step
 done
