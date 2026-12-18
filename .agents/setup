@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb for the Podplane workspace and the sibling repositories
+# the Amp project clones next to it (../repos/*): installs mise, a global Go,
+# each repository's mise-pinned tools, and downloads Go module dependencies.
+# Safe to rerun: each step skips work that a restored snapshot already has.
+#
+# Versions come from the repositories, as STANDARDS.md requires: Go from the
+# go.mod files and other tools from each repository's mise.toml. Only mise
+# itself is pinned here.
+set -euo pipefail
+
+MISE_VERSION=2026.12.9
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+repos_dir="$(dirname "$repo_root")/repos"
+bin_dir="$HOME/.local/bin"
+shims_dir="$HOME/.local/share/mise/shims"
+
+step() { printf '\n==> %s\n' "$*"; step_start=$SECONDS; }
+done_step() { printf '    done in %ss\n' "$((SECONDS - step_start))"; }
+
+export PATH="$bin_dir:$shims_dir:$PATH"
+export MISE_YES=1
+
+step "mise $MISE_VERSION"
+if [[ "$(mise --version 2>/dev/null | awk '{print $1}')" != "$MISE_VERSION" ]]; then
+  tmp="$(mktemp -d)"
+  base="https://github.com/jdx/mise/releases/download/v$MISE_VERSION"
+  asset="mise-v$MISE_VERSION-linux-x64"
+  curl -fsSL --compressed -o "$tmp/$asset" "$base/$asset"
+  curl -fsSL --compressed "$base/SHASUMS256.txt" | grep -F "  ./$asset" | grep -E "$asset\$" >"$tmp/sums"
+  (cd "$tmp" && sha256sum --check --strict sums)
+  mkdir -p "$bin_dir"
+  install -m 0755 "$tmp/$asset" "$bin_dir/mise"
+  rm -rf "$tmp"
+fi
+done_step
+
+# Amp keeps the PATH directories that the login profile adds, so agent shells
+# and services find mise's shims without activation.
+profile_line="export PATH=\"$bin_dir:$shims_dir:\$PATH\""
+grep -Fqx "$profile_line" "$HOME/.bash_profile" 2>/dev/null || printf '\n%s\n' "$profile_line" >>"$HOME/.bash_profile"
+
+repos=("$repo_root")
+for dir in "$repos_dir"/*/; do
+  repos+=("${dir%/}")
+done
+go_mods=()
+for dir in "${repos[@]}"; do
+  for mod in "$dir/go.mod" "$dir/tools/go.mod"; do
+    [[ -f "$mod" ]] && go_mods+=("$mod")
+  done
+done
+
+# The newest Go any go.mod asks for, on its go or toolchain line, so no
+# repository has to download a newer toolchain. Older ones build with it.
+go_version="$(sed -nE 's/^(go |toolchain go)([0-9][0-9.]*)[[:space:]]*$/\2/p' "${go_mods[@]}" | sort -V | tail -n 1)"
+step "Go $go_version (global)"
+mise use --global "go@$go_version"
+done_step
+
+for dir in "${repos[@]}"; do
+  [[ -f "$dir/mise.toml" ]] || continue
+  step "mise tools for $(basename "$dir")"
+  mise trust --quiet "$dir/mise.toml"
+  (cd "$dir" && mise install)
+  done_step
+done
+# mise install can skip shims for some tools, such as netsy's weed.
+mise reshim
+
+for mod in "${go_mods[@]}"; do
+  step "Go modules for ${mod#"$(dirname "$repo_root")/"}"
+  (cd "$(dirname "$mod")" && go mod download)
+  done_step
+done
