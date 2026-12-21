@@ -98,14 +98,25 @@
     "rules": {
       "deletion": true,
       "non_fast_forward": true,
+      // Every commit must carry a verified signature
+      "required_signatures": true,
       "pull_request": {
         "required_approving_review_count": 1,
         "dismiss_stale_reviews_on_push": true,
         // So the maintainers team named in CODEOWNERS must approve every
         // change
         "require_code_owner_review": true,
-        "require_last_push_approval": true
+        "require_last_push_approval": true,
+        // A pull request Copilot opens under its own identity, not for a
+        // person, needs one more approval
+        "require_extra_approval_for_unattributed_changes": true,
+        // Merge commits only, so each pull request's own signed commits land
+        // on main instead of new squashed or rebased ones
+        "allowed_merge_methods": ["merge"]
       },
+      // Repos whose CI adds required checks list them in repos. An override
+      // replaces this list, so it repeats DCO, and the audit fails if a
+      // ruleset drops a listed check or no job reports it
       "required_status_checks": {
         "required": true,
         "checks": ["DCO"]
@@ -138,12 +149,22 @@
         "features": {
           "has_issues": true
         }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "ci", "e2e", "tf-modules / Publish changed TF modules", "verify-actions-lock"] }
+        }
       }
     },
     "netsy-dev/netsy": {
       "repository": {
         "features": {
           "has_issues": true
+        }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "lint-and-test", "image", "verify-actions-lock"] }
         }
       }
     },
@@ -152,12 +173,22 @@
         "features": {
           "has_issues": true
         }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "lint-and-test", "images", "verify-actions-lock"] }
+        }
       }
     },
     "podplane/podplane": {
       "repository": {
         "features": {
           "has_issues": true
+        }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "ci", "verify-actions-lock"] }
         }
       }
     },
@@ -166,12 +197,22 @@
         "features": {
           "has_issues": true
         }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "ci", "verify-actions-lock"] }
+        }
       }
     },
     "podplane/vmconfig": {
       "repository": {
         "features": {
           "has_issues": true
+        }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "ci", "verify-actions-lock"] }
         }
       }
     },
@@ -180,6 +221,11 @@
         "features": {
           "has_issues": true
         }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "ci", "verify-actions-lock"] }
+        }
       }
     },
     "podplane/s3lect": {
@@ -187,12 +233,22 @@
         "features": {
           "has_issues": true
         }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "lint-and-test", "test-oldest-go", "verify-actions-lock"] }
+        }
       }
     },
     "podplane/adapters": {
       "repository": {
         "features": {
           "has_issues": true
+        }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "lint-and-test", "test-oldest-go", "e2e", "verify-actions-lock"] }
         }
       }
     },
@@ -215,6 +271,11 @@
         "features": {
           "has_issues": true
         }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "verify-actions-lock"] }
+        }
       }
     },
     "podplane/ocimage": {
@@ -222,12 +283,114 @@
         "features": {
           "has_issues": true
         }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "test", "verify-actions-lock"] }
+        }
       }
     },
     "sourcegateway/sourcegateway": {
       "repository": {
         "features": {
           "has_issues": true
+        }
+      },
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "validate", "verify-actions-lock"] }
+        }
+      }
+    },
+    // Main ruleset checks beyond DCO
+    "netsy-dev/website": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "verify-actions-lock"] }
+        }
+      }
+    },
+    "nstance-dev/website": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "verify-actions-lock"] }
+        }
+      }
+    },
+    "podplane/cla": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "check", "verify-actions-lock"] }
+        }
+      }
+    },
+    "podplane/deps": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "verify-actions-lock"] }
+        }
+      }
+    },
+    "podplane/hello": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "ci", "verify-actions-lock"] }
+        }
+      }
+    },
+    "podplane/jool-builds": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "check", "verify-actions-lock"] }
+        }
+      }
+    },
+    "podplane/operator": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "ci", "verify-actions-lock"] }
+        }
+      }
+    },
+    "podplane/registry": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "validate", "verify-actions-lock"] }
+        }
+      }
+    },
+    "podplane/seeds": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "ci", "verify-actions-lock"] }
+        }
+      }
+    },
+    "podplane/website": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "verify-actions-lock"] }
+        }
+      }
+    },
+    "puidv7/website": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "verify-actions-lock"] }
+        }
+      }
+    },
+    "sourcegateway/website": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "verify-actions-lock"] }
+        }
+      }
+    },
+    "truster-dev/website": {
+      "ruleset": {
+        "rules": {
+          "required_status_checks": { "required": true, "checks": ["DCO", "verify-actions-lock"] }
         }
       }
     },

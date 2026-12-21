@@ -169,6 +169,7 @@ type rulesetPolicy struct {
 type rulesPolicy struct {
 	Deletion             bool                        `json:"deletion"`
 	NonFastForward       bool                        `json:"non_fast_forward"`
+	RequiredSignatures   bool                        `json:"required_signatures"`
 	PullRequest          *pullRequestPolicy          `json:"pull_request"`
 	RequiredStatusChecks *requiredStatusChecksPolicy `json:"required_status_checks"`
 }
@@ -178,6 +179,10 @@ type pullRequestPolicy struct {
 	DismissStaleReviewsOnPush    bool `json:"dismiss_stale_reviews_on_push"`
 	RequireCodeOwnerReview       bool `json:"require_code_owner_review"`
 	RequireLastPushApproval      bool `json:"require_last_push_approval"`
+	// One more approval when Copilot opens a pull request under its own identity
+	RequireExtraApprovalForUnattributedChanges bool `json:"require_extra_approval_for_unattributed_changes"`
+	// Exactly these merge methods, if set
+	AllowedMergeMethods []string `json:"allowed_merge_methods"`
 }
 
 type requiredStatusChecksPolicy struct {
@@ -758,7 +763,7 @@ func auditRepo(repo string, pol repoPolicy, teams map[string]string, userIDs map
 	}
 	issues = append(issues, bestIssues...)
 	if matched && pol.Ruleset.Rules.RequiredStatusChecks != nil {
-		issues = append(issues, auditWorkflowChecks(repo, info.DefaultBranch, best, *pol.Ruleset.Rules.RequiredStatusChecks)...)
+		issues = append(issues, auditWorkflowChecks(repo, info.DefaultBranch, best)...)
 	}
 	issues = append(issues, auditTagRuleset(rulesets, *pol.TagRuleset, userIDs)...)
 	return issues, nil
@@ -1208,6 +1213,11 @@ func auditRuleset(rs ruleset, defaultBranch string, pol rulesetPolicy) []string 
 			issues = append(issues, fmt.Sprintf("%s: missing non_fast_forward rule", label))
 		}
 	}
+	if pol.Rules.RequiredSignatures {
+		if _, ok := rules["required_signatures"]; !ok {
+			issues = append(issues, fmt.Sprintf("%s: missing required_signatures rule", label))
+		}
+	}
 	if pol.Rules.PullRequest != nil {
 		pr, ok := rules["pull_request"]
 		if !ok {
@@ -1237,12 +1247,27 @@ func auditPullRequestRule(label string, params map[string]any, pol pullRequestPo
 		{"dismiss_stale_reviews_on_push", pol.DismissStaleReviewsOnPush},
 		{"require_code_owner_review", pol.RequireCodeOwnerReview},
 		{"require_last_push_approval", pol.RequireLastPushApproval},
+		{"require_extra_approval_for_unattributed_changes", pol.RequireExtraApprovalForUnattributedChanges},
 	}
 	var issues []string
 	for _, check := range checks {
 		got, ok := params[check.name]
 		if !ok || got != check.want {
 			issues = append(issues, fmt.Sprintf("%s: pull_request.%s is %v, want %v", label, check.name, got, check.want))
+		}
+	}
+	if pol.AllowedMergeMethods != nil {
+		var got []string
+		raw, _ := params["allowed_merge_methods"].([]any)
+		for _, m := range raw {
+			if s, ok := m.(string); ok {
+				got = append(got, s)
+			}
+		}
+		slices.Sort(got)
+		want := slices.Sorted(slices.Values(pol.AllowedMergeMethods))
+		if !slices.Equal(got, want) {
+			issues = append(issues, fmt.Sprintf("%s: pull_request.allowed_merge_methods is %v, want %v", label, got, want))
 		}
 	}
 	return issues
@@ -1314,7 +1339,7 @@ func (c prCheck) reports(check string) bool {
 // auditWorkflowChecks compares the ruleset's required checks with the jobs that run on pull requests
 // to the default branch. It reports required checks no job reports, required checks that path filters
 // can stop reporting, and pull request jobs that aren't required.
-func auditWorkflowChecks(repo, defaultBranch string, rs ruleset, pol requiredStatusChecksPolicy) []string {
+func auditWorkflowChecks(repo, defaultBranch string, rs ruleset) []string {
 	label := rs.Name
 	if label == "" {
 		label = fmt.Sprintf("ruleset %d", rs.ID)
@@ -1323,7 +1348,7 @@ func auditWorkflowChecks(repo, defaultBranch string, rs ruleset, pol requiredSta
 	if err != nil {
 		return []string{fmt.Sprintf("%s: workflows: %v", label, err)}
 	}
-	required := requiredActionsChecks(rs, pol)
+	required := requiredActionsChecks(rs)
 	var issues []string
 	for _, name := range required {
 		i := slices.IndexFunc(checks, func(c prCheck) bool { return c.reports(name) })
@@ -1343,8 +1368,8 @@ func auditWorkflowChecks(repo, defaultBranch string, rs ruleset, pol requiredSta
 }
 
 // requiredActionsChecks returns the ruleset's required checks that GitHub Actions could report,
-// leaving out checks from other apps, such as DCO, and the checks the policy requires.
-func requiredActionsChecks(rs ruleset, pol requiredStatusChecksPolicy) []string {
+// leaving out checks from other apps, such as DCO.
+func requiredActionsChecks(rs ruleset) []string {
 	var checks []string
 	for _, r := range rs.Rules {
 		if r.Type != "required_status_checks" {
@@ -1357,7 +1382,7 @@ func requiredActionsChecks(rs ruleset, pol requiredStatusChecksPolicy) []string 
 			if app, ok := v["integration_id"].(float64); ok && app != actionsAppID {
 				continue
 			}
-			if name != "" && !slices.Contains(pol.Checks, name) {
+			if name != "" {
 				checks = append(checks, name)
 			}
 		}
