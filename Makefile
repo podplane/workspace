@@ -18,6 +18,7 @@ REPOS := \
 	podplane/templates \
 	podplane/hello \
 	podplane/s3lect \
+	podplane/adapters \
 	podplane/homebrew-tap \
 	podplane/cla \
 	podplane/seedgen \

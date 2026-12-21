@@ -189,6 +189,13 @@
         }
       }
     },
+    "podplane/adapters": {
+      "repository": {
+        "features": {
+          "has_issues": true
+        }
+      }
+    },
     "puidv7/puidv7-go": {
       "repository": {
         "features": {
