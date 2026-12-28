@@ -86,20 +86,20 @@
       "default_owner": "maintainers"
     }
   },
+  // main-protect and tag-protect: only the owner may rewrite or delete.
+  // main-sign: no human bypass. tag-push: owner and release automation.
+  "ref_protection": {
+    "owner": "ryan0x44"
+  },
   "ruleset": {
     "required": true,
-    // Leave name empty so any matching active ruleset is accepted.
-    "name": "",
+    "name": "main-ci",
     "target": "branch",
-    // The only users who may bypass it, if anyone
+    // Direct pushes bypass PR and CI requirements only.
     "bypass_users": ["ryan0x44"],
     "enforcement": "active",
     "include_refs": ["~DEFAULT_BRANCH"],
     "rules": {
-      "deletion": true,
-      "non_fast_forward": true,
-      // Every commit must carry a verified signature
-      "required_signatures": true,
       "pull_request": {
         "required_approving_review_count": 1,
         "dismiss_stale_reviews_on_push": true,
@@ -122,13 +122,6 @@
         "checks": ["DCO"]
       }
     }
-  },
-  // Only bypass_users may create, move or delete release tags
-  "tag_ruleset": {
-    "required": true,
-    "include_refs": ["refs/tags/v*"],
-    // Releases are published by pushing these tags
-    "bypass_users": ["ryan0x44"]
   },
   // Repositories are discovered from the Makefile REPOS block; this object is
   // only for per-repo overrides or exceptions. Example:
@@ -399,35 +392,31 @@
     "netsy-dev/conformance": {
       "skip": true
     },
-    // Release automation pushes to these repositories' default branch, and
-    // tags to all but the Homebrew tap
+    // Release automation can bypass workflow checks on the default branch only.
     "podplane/homebrew-tap": {
       // podplane-homebrew-tap-release
       "ruleset": { "bypass_apps": [3948556] }
     },
+    // TODO: Remove allow_unsigned when these five Terraform publishers sign
+    // commits. They can create tags, but never move or delete them.
     "podplane/terraform-provider-podplane": {
       // podplane-tf-provider-release
-      "ruleset": { "bypass_apps": [5363199] },
-      "tag_ruleset": { "bypass_apps": [5363199] }
+      "terraform_sync": { "app_id": 5363199, "allow_unsigned": true }
     },
     "truster-dev/terraform-aws-truster": {
       // truster-tf-module-sync
-      "ruleset": { "bypass_apps": [4569649] },
-      "tag_ruleset": { "bypass_apps": [4569649] }
+      "terraform_sync": { "app_id": 4569649, "allow_unsigned": true }
     },
     "truster-dev/terraform-google-truster": {
       // truster-tf-module-sync
-      "ruleset": { "bypass_apps": [4569649] },
-      "tag_ruleset": { "bypass_apps": [4569649] }
+      "terraform_sync": { "app_id": 4569649, "allow_unsigned": true }
     },
-    // nstance's tf-sync workflow pushes with deploy keys
+    // GitHub's DeployKey actor covers all writable keys in each repository.
     "nstance-dev/terraform-aws-nstance": {
-      "ruleset": { "bypass_deploy_keys": true },
-      "tag_ruleset": { "bypass_deploy_keys": true }
+      "terraform_sync": { "deploy_keys": true, "allow_unsigned": true }
     },
     "nstance-dev/terraform-google-nstance": {
-      "ruleset": { "bypass_deploy_keys": true },
-      "tag_ruleset": { "bypass_deploy_keys": true }
+      "terraform_sync": { "deploy_keys": true, "allow_unsigned": true }
     }
   }
 }

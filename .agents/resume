@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Amp rebuilds global Git config at activation. Scope the guards to the real
+# checkouts, including linked worktrees, never to disposable test repos.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+hooks="$HOME/.config/git/hooks"
+mkdir -p "$hooks"
+install -m 0755 "$root/.agents/git-hooks/"{_dispatch,_signatures} "$hooks/"
+for hook in applypatch-msg pre-applypatch post-applypatch pre-commit \
+  pre-merge-commit prepare-commit-msg commit-msg post-commit pre-rebase \
+  post-checkout post-merge pre-push post-rewrite pre-auto-gc sendemail-validate reference-transaction; do
+  ln -sfn _dispatch "$hooks/$hook"
+done
+
+for dir in "$root" "$root"/../repos/*/; do
+  [[ -e "$dir/.git" ]] || continue
+  if previous=$(git -C "$dir" config --local --path core.hooksPath) && [[ $previous != "$hooks" ]]; then
+    git -C "$dir" config --local workspace.repoHooksPath "$previous"
+  fi
+  git -C "$dir" config --local core.hooksPath "$hooks"
+  git -C "$dir" config --local commit.gpgSign true
+  git -C "$dir" config --local tag.gpgSign true
+done

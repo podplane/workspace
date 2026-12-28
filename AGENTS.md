@@ -33,7 +33,9 @@ Use this repo's `Makefile` as the source of truth for the current managed reposi
 - Agents must never perform mutating git operations unless the user explicitly asks for that specific action and approval has been confirmed immediately beforehand.
 - Mutating git operations include staging or unstaging files, committing, amending, rebasing, merging, resetting, checking out branches or files, restoring files, cleaning untracked files, applying stashes, creating/deleting branches or tags, and pushing.
 - Never alter the user's index or working tree state as a convenience step. For example, do not unstage staged changes unless the user explicitly asked for that unstaging and confirmed approval.
-- Commit with `git commit -s` so every commit has the `Signed-off-by` trailer that STANDARDS.md requires.
+- Write commit messages as a single line of at most 80 characters, with no body. Keep required Git trailers separate.
+- When authorized, use `git commit -s -S` (DCO sign-off and cryptographic signature) and `git tag -s`. Verify the commit with `git verify-commit` and the tag separately with `git verify-tag`. If signing or verification fails, stop. Never retry unsigned or skip hooks.
+- Scope Git configuration overrides to individual tests in disposable repositories. Never export them or reuse them on real Git commands. `GIT_CONFIG_NOSYSTEM=1` disables the orb's signing identity.
 - Read-only git operations such as `git status`, `git diff`, `git log`, and `git show` are allowed.
 
 ## Cross-Project Orientation

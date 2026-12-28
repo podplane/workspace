@@ -25,6 +25,17 @@ merge settings, web commit signoff, GitHub Actions permissions, security feature
 (Dependabot, secret scanning, private vulnerability reporting, CodeQL) and
 CODEOWNERS. Reading some security settings needs admin access to the repository.
 
+The audit checks `main-ci`, `main-sign`, `main-protect`, `tag-push` and
+`tag-protect` independently. Only the Terraform publishers explicitly marked
+`allow_unsigned` have temporary signing exceptions. Remove that flag when a
+publisher signs commits to retain its direct push and tag creation permissions.
+
+On activation and wake, `.agents/resume` enables signing and hooks in the orb's
+managed checkouts. Test repositories don't inherit those local settings. The
+pre-push hook verifies the commits introduced on `main` and both the tag and
+its target for every tag write. GitHub restricts tag writers but cannot enforce
+tag signatures, so pushes outside the orb can still publish unsigned tags.
+
 [`contributors.json`](contributors.json) lists every contributor's GitHub handle and
 their teams: `contributors`, and optionally `maintainers`. The audit checks every org
 has those teams, named as in the policy's `organizations.teams`, with exactly those

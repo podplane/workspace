@@ -1,19 +1,36 @@
 #!/usr/bin/env bash
-# Global git hook dispatcher.
+# Workspace git hook dispatcher.
 #
-# Installed via `git config --global core.hooksPath`, this script runs in
+# Installed via `git config --local core.hooksPath`, this script runs in
 # place of every per-repo hook. It re-invokes the hook that git would have
-# run otherwise, so setting core.hooksPath globally doesn't silently
+# run otherwise, so setting core.hooksPath doesn't silently
 # disable a repository's own hooks.
 #
 # Lookup order for the "real" hook:
 #   1. <git-dir>/hooks/<name>                  (the repo's built-in dir)
-#   2. core.hooksPath in local or worktree config (if it points elsewhere)
+#   2. The checkout's previous core.hooksPath, saved at activation
 #
 # This directory itself is skipped to avoid infinite recursion.
 
 hook_name=$(basename "$0")
 self_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
+
+# The repository's own hook must receive the same ref list, even when it
+# consumes stdin. Run the mandatory guard before any exec below.
+case "$hook_name" in
+    pre-push|reference-transaction)
+        refs=$(cat) || exit 1
+        if [[ -n $refs ]]; then
+            exec <<<"$refs"
+        else
+            exec </dev/null
+        fi
+        "$self_dir/_signatures" "$hook_name" "$@" <<<"$refs" || exit 1
+        ;;
+    pre-commit|pre-rebase|pre-merge-commit)
+        "$self_dir/_signatures" "$hook_name" || exit 1
+        ;;
+esac
 
 try_hook() {
     local candidate=$1
@@ -32,19 +49,14 @@ try_hook() {
 }
 
 # 1. The repo's standard <git-dir>/hooks/ directory.
-if git_dir=$(git rev-parse --git-dir 2>/dev/null); then
+if git_dir=$(git rev-parse --git-common-dir 2>/dev/null); then
     try_hook "$git_dir/hooks/$hook_name" "$@"
 fi
 
-# 2. A repo-local or worktree-scoped core.hooksPath that's not us.
-for scope in local worktree; do
-    if local_hooks_dir=$(git config --$scope --get core.hooksPath 2>/dev/null); then
-        case "$local_hooks_dir" in
-            "~"|"~/"*) local_hooks_dir="${HOME}${local_hooks_dir#\~}" ;;
-        esac
-        try_hook "$local_hooks_dir/$hook_name" "$@"
-    fi
-done
+# 2. A custom hooks directory saved by .agents/resume.
+if local_hooks_dir=$(git config --local --path workspace.repoHooksPath); then
+    try_hook "$local_hooks_dir/$hook_name" "$@"
+fi
 
 # For commit-msg, enforce a Signed-off-by trailer matching the configured user.
 # Skip the check in the chezmoi source repo, since chezmoi's autoCommit can't

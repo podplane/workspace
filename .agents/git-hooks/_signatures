@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Only managed checkouts run this hook. Test fixtures keep their own config.
+set -euo pipefail
+export GIT_NO_REPLACE_OBJECTS=1
+
+reject() { echo "Signing guard: $*" >&2; exit 1; }
+
+if [[ $1 == reference-transaction ]]; then
+    # Unlike commit hooks this runs even with --no-verify. Ignore fetches
+    # of remote-tracking refs and transactions that only delete refs.
+    [[ $2 == prepared ]] || exit 0
+    grep -Eq '^[^ ]+ [0-9a-f]*[1-9a-f][0-9a-f]* (HEAD|refs/heads/.+|refs/tags/.+)$' || exit 0
+fi
+
+if [[ -v GIT_CONFIG_NOSYSTEM || -v GIT_CONFIG_SYSTEM || -v GIT_CONFIG_GLOBAL ]] ||
+   [[ $(git config --bool commit.gpgSign) != true || $(git config --bool tag.gpgSign) != true ||
+      $(git config gpg.format) != ssh || $(git config gpg.ssh.program) != amp-sign-commit ||
+      $(git config user.signingKey) != amp-managed ||
+      $(git config --path gpg.ssh.allowedSignersFile) != /etc/gitconfig.d/amp-allowed-signers ]]; then
+    reject 'Restore Amp signing and remove test Git configuration overrides before writing or pushing refs.'
+fi
+
+[[ $1 == pre-push ]] || exit 0
+verify_commit() {
+    git verify-commit "$1" >/dev/null 2>&1 || reject "unsigned or unverifiable commit $1 on $ref"
+}
+
+while read -r _ new ref old; do
+    [[ -z $ref || $new =~ ^0+$ ]] && continue
+    case $ref in
+        refs/heads/main)
+            # A rewind introduces no commits, but the new tip must still verify.
+            verify_commit "$new"
+            range=("$new")
+            [[ $old =~ ^0+$ ]] || range+=("^$old")
+            commits=$(git rev-list "${range[@]}") || reject "cannot enumerate commits for $ref"
+            for commit in $commits; do
+                [[ $commit == "$new" ]] || verify_commit "$commit"
+            done
+            ;;
+        refs/tags/*)
+            git verify-tag "$new" >/dev/null 2>&1 || reject "expected a verified signed tag for $ref"
+            header=$(git cat-file tag "$new" | sed -n '2,3p')
+            [[ $header == $'type commit\ntag '"${ref#refs/tags/}" ]] || reject "wrong tag name or target type for $ref"
+            target=$(git rev-parse --verify "$new^{commit}") || reject "cannot resolve $ref"
+            verify_commit "$target"
+            ;;
+    esac
+done
