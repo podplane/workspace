@@ -21,3 +21,20 @@ for dir in "$root" "$root"/../repos/*/; do
   git -C "$dir" config --local commit.gpgSign true
   git -C "$dir" config --local tag.gpgSign true
 done
+
+# Only join the tailnet for users who configured both OIDC identifiers.
+if [[ -n ${TAILSCALE_CLIENT_ID:-} || -n ${TAILSCALE_AUDIENCE:-} ]]; then
+  : "${TAILSCALE_CLIENT_ID:?Set TAILSCALE_CLIENT_ID in Amp}"
+  : "${TAILSCALE_AUDIENCE:?Set TAILSCALE_AUDIENCE in Amp}"
+  sudo touch /run/amp-tailscale-enabled
+  sudo systemctl restart tailscaled.service
+
+  token_file=$(mktemp)
+  trap 'rm -f "$token_file"' EXIT
+  amp orb id-token --audience "$TAILSCALE_AUDIENCE" --subject-scope workspace > "$token_file"
+  hostname="amp-${AMP_THREAD_ID:2:8}"
+  sudo tailscale up --ssh --timeout=30s --hostname="$hostname" \
+    --client-id="${TAILSCALE_CLIENT_ID}?ephemeral=true&preauthorized=true" \
+    --id-token="file:$token_file" --advertise-tags=tag:amp-orb
+  echo "zed ssh://user@$hostname/home/user/workspace"
+fi

@@ -1,0 +1,2 @@
+[tools]
+"github:zed-industries/zed" = { version = "latest", asset_pattern = "zed-remote-server-linux-x86_64.gz" }

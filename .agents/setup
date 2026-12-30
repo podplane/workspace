@@ -31,6 +31,27 @@ if ! command -v rsync >/dev/null || ! command -v qemu-img >/dev/null; then
 fi
 done_step
 
+step "Tailscale"
+if ! command -v tailscale >/dev/null; then
+  distro=$(. /etc/os-release && echo "$VERSION_CODENAME")
+  base="https://pkgs.tailscale.com/stable/debian/$distro"
+  curl -fsSL --compressed "$base.noarmor.gpg" | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+  curl -fsSL --compressed "$base.tailscale-keyring.list" | sudo tee /etc/apt/sources.list.d/tailscale.list >/dev/null
+  # Never let the package create a machine identity in a shared snapshot.
+  sudo install -d /etc/systemd/system/tailscaled.service.d
+  sudo tee /etc/systemd/system/tailscaled.service.d/amp-orb.conf >/dev/null <<'EOF'
+[Unit]
+ConditionPathExists=/run/amp-tailscale-enabled
+[Service]
+# E2B's link-local interface otherwise looks offline to tailscaled.
+Environment=TS_ASSUME_NETWORK_UP_FOR_TEST=true
+EOF
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends tailscale
+  sudo systemctl disable --now tailscaled.service
+fi
+done_step
+
 step "mise $MISE_VERSION"
 if [[ "$(mise --version 2>/dev/null | awk '{print $1}')" != "$MISE_VERSION" ]]; then
   tmp="$(mktemp -d)"
@@ -43,6 +64,15 @@ if [[ "$(mise --version 2>/dev/null | awk '{print $1}')" != "$MISE_VERSION" ]]; 
   install -m 0755 "$tmp/$asset" "$bin_dir/mise"
   rm -rf "$tmp"
 fi
+done_step
+
+step "Zed remote server (latest stable)"
+mise trust --quiet "$repo_root/.agents/mise.toml"
+mise -C "$repo_root/.agents" upgrade --no-prune github:zed-industries/zed
+server=$(mise -C "$repo_root/.agents" which zed-remote-server)
+version=$("$server" version)
+mkdir -p "$HOME/.zed_server"
+ln -sfn "$(realpath "$server")" "$HOME/.zed_server/zed-remote-server-stable-$version"
 done_step
 
 # Amp keeps the PATH directories that the login profile adds, so agent shells
