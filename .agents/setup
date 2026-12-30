@@ -66,15 +66,6 @@ if [[ "$(mise --version 2>/dev/null | awk '{print $1}')" != "$MISE_VERSION" ]]; 
 fi
 done_step
 
-step "Zed remote server (latest stable)"
-mise trust --quiet "$repo_root/.agents/mise.toml"
-mise -C "$repo_root/.agents" upgrade --no-prune github:zed-industries/zed
-server=$(mise -C "$repo_root/.agents" which zed-remote-server)
-version=$("$server" version)
-mkdir -p "$HOME/.zed_server"
-ln -sfn "$(realpath "$server")" "$HOME/.zed_server/zed-remote-server-stable-$version"
-done_step
-
 # Amp keeps the PATH directories that the login profile adds, so agent shells
 # and services find mise's shims without activation.
 profile_line="export PATH=\"$bin_dir:$shims_dir:\$PATH\""
