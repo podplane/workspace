@@ -37,9 +37,7 @@ type repoPolicy struct {
 	Ruleset              *rulesetPolicy    `json:"ruleset"`
 	Protection           refProtection     `json:"-"`
 	TerraformSync        *struct {
-		AppID         int64 `json:"app_id"`
-		DeployKeys    bool  `json:"deploy_keys"`
-		AllowUnsigned bool  `json:"allow_unsigned"`
+		AppID int64 `json:"app_id"`
 	} `json:"terraform_sync"`
 }
 
@@ -47,8 +45,7 @@ type repoPolicy struct {
 type bypassPolicy struct {
 	Users []string `json:"bypass_users"`
 	// Apps are GitHub App IDs, for release automation
-	Apps       []int64 `json:"bypass_apps"`
-	DeployKeys bool    `json:"bypass_deploy_keys"`
+	Apps []int64 `json:"bypass_apps"`
 }
 
 type organizationPolicy struct {
@@ -125,7 +122,6 @@ type codeOwnersPolicy struct {
 
 type refProtection struct {
 	Owner   string       `json:"owner"`
-	Signing bypassPolicy `json:"-"`
 	TagPush bypassPolicy `json:"-"`
 }
 
@@ -558,17 +554,10 @@ func mergedRepoPolicy(pol policy, repo string) repoPolicy {
 			ruleset = mergeRulesetPolicy(ruleset, *override.Ruleset)
 			merged.Ruleset = &ruleset
 		}
-		if sync := override.TerraformSync; sync != nil {
-			// Never copy the CI bypass list into signing: it includes people.
-			actor := bypassPolicy{DeployKeys: sync.DeployKeys}
-			if sync.AppID > 0 {
-				actor.Apps = []int64{sync.AppID}
-			}
+		if sync := override.TerraformSync; sync != nil && sync.AppID > 0 {
+			actor := bypassPolicy{Apps: []int64{sync.AppID}}
 			ruleset.bypassPolicy = mergeBypassPolicy(ruleset.bypassPolicy, actor)
 			merged.Protection.TagPush = actor
-			if sync.AllowUnsigned {
-				merged.Protection.Signing = actor
-			}
 		}
 	}
 	return merged
@@ -581,9 +570,6 @@ func mergeBypassPolicy(base, override bypassPolicy) bypassPolicy {
 	}
 	if override.Apps != nil {
 		base.Apps = override.Apps
-	}
-	if override.DeployKeys {
-		base.DeployKeys = true
 	}
 	return base
 }
@@ -788,7 +774,7 @@ func auditProtection(rulesets []ruleset, branch string, pol refProtection, userI
 		name   string
 		actors bypassPolicy
 	}{
-		"branch/required_signatures": {"main-sign", pol.Signing},
+		"branch/required_signatures": {"main-sign", bypassPolicy{}},
 		"branch/deletion":            {"main-protect", owner},
 		"branch/non_fast_forward":    {"main-protect", owner},
 		"tag/deletion":               {"tag-protect", owner},
@@ -844,9 +830,6 @@ func auditBypass(rs ruleset, pol bypassPolicy, userIDs map[string]int64) []strin
 	for _, id := range pol.Apps {
 		allowed[actor{"Integration", id}] = fmt.Sprintf("app %d", id)
 	}
-	if pol.DeployKeys {
-		allowed[actor{"DeployKey", 0}] = "deploy keys"
-	}
 	want := slices.Sorted(maps.Values(allowed))
 	if len(want) == 0 && len(rs.BypassActors) != 0 {
 		return []string{rs.Name + ": no bypass actors permitted"}
@@ -855,7 +838,7 @@ func auditBypass(rs ruleset, pol bypassPolicy, userIDs map[string]int64) []strin
 	var issues []string
 	for _, a := range rs.BypassActors {
 		key := actor{kind: a.ActorType}
-		if a.ActorID != nil && a.ActorType != "DeployKey" {
+		if a.ActorID != nil {
 			key.id = *a.ActorID
 		}
 		got[key] = a.Mode == "always"

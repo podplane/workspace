@@ -397,26 +397,25 @@
       // podplane-homebrew-tap-release
       "ruleset": { "bypass_apps": [3948556] }
     },
-    // TODO: Remove allow_unsigned when these five Terraform publishers sign
-    // commits. They can create tags, but never move or delete them.
+    // Terraform publishers can push signed commits and create tags, but never move or delete tags.
     "podplane/terraform-provider-podplane": {
       // podplane-tf-provider-release
-      "terraform_sync": { "app_id": 5363199, "allow_unsigned": true }
+      "terraform_sync": { "app_id": 5363199 }
     },
     "truster-dev/terraform-aws-truster": {
       // truster-tf-module-sync
-      "terraform_sync": { "app_id": 4569649, "allow_unsigned": true }
+      "terraform_sync": { "app_id": 4569649 }
     },
     "truster-dev/terraform-google-truster": {
       // truster-tf-module-sync
-      "terraform_sync": { "app_id": 4569649, "allow_unsigned": true }
+      "terraform_sync": { "app_id": 4569649 }
     },
-    // GitHub's DeployKey actor covers all writable keys in each repository.
+    // nstance-tf-module-sync
     "nstance-dev/terraform-aws-nstance": {
-      "terraform_sync": { "deploy_keys": true, "allow_unsigned": true }
+      "terraform_sync": { "app_id": 6464030 }
     },
     "nstance-dev/terraform-google-nstance": {
-      "terraform_sync": { "deploy_keys": true, "allow_unsigned": true }
+      "terraform_sync": { "app_id": 6464030 }
     }
   }
 }

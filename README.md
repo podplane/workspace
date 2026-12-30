@@ -26,9 +26,8 @@ merge settings, web commit signoff, GitHub Actions permissions, security feature
 CODEOWNERS. Reading some security settings needs admin access to the repository.
 
 The audit checks `main-ci`, `main-sign`, `main-protect`, `tag-push` and
-`tag-protect` independently. Only the Terraform publishers explicitly marked
-`allow_unsigned` have temporary signing exceptions. Remove that flag when a
-publisher signs commits to retain its direct push and tag creation permissions.
+`tag-protect` independently. The audit rejects any bypass of `main-sign`.
+Terraform publisher Apps can push signed commits directly and create tags.
 
 On activation and wake, `.agents/resume` enables signing and hooks in the orb's
 managed checkouts. Test repositories don't inherit those local settings. The

@@ -1,19 +1,27 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
 func TestRefProtection(t *testing.T) {
-	pol, err := loadPolicy("../../github-policy.jsonc")
-	if err != nil {
+	var pol policy
+	if err := json.Unmarshal([]byte(`{
+		"ref_protection": {"owner": "owner"},
+		"ruleset": {"bypass_users": ["owner"]},
+		"repos": {
+			"ci-only": {"ruleset": {"bypass_apps": [2]}},
+			"publisher": {"terraform_sync": {"app_id": 2}}
+		}
+	}`), &pol); err != nil {
 		t.Fatal(err)
 	}
 	// A CI exception alone must not grant signing or tag permissions.
-	policy := mergedRepoPolicy(pol, "podplane/homebrew-tap").Protection
-	ownerID, appID := int64(1), int64(4569649)
-	users := map[string]int64{"ryan0x44": ownerID}
+	policy := mergedRepoPolicy(pol, "ci-only").Protection
+	ownerID, appID := int64(1), int64(2)
+	users := map[string]int64{"owner": ownerID}
 	owner := []bypassActor{{ActorType: "User", ActorID: &ownerID, Mode: "always"}}
 	app := []bypassActor{{ActorType: "Integration", ActorID: &appID, Mode: "always"}}
 	branch := conditions{RefName: refNameCondition{Include: []string{"~DEFAULT_BRANCH"}}}
@@ -47,14 +55,13 @@ func TestRefProtection(t *testing.T) {
 		}
 		sets[tc.index].BypassActors = original
 	}
-	policy = mergedRepoPolicy(pol, "truster-dev/terraform-aws-truster").Protection
-	sets[0].BypassActors = app
+	policy = mergedRepoPolicy(pol, "publisher").Protection
 	sets[3].BypassActors = append(owner, app...)
 	if issues := auditProtection(sets, "main", policy, users); len(issues) != 0 {
 		t.Fatal(issues)
 	}
-	sets[0].BypassActors = sets[3].BypassActors
+	sets[0].BypassActors = app
 	if issues := auditProtection(sets, "main", policy, users); len(issues) == 0 {
-		t.Fatal("Terraform exception also allowed a human signing bypass")
+		t.Fatal("publisher must not bypass signing")
 	}
 }

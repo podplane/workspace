@@ -89,7 +89,7 @@ Use `.yaml` for YAML filenames.
 [`github-policy.jsonc`](github-policy.jsonc) defines the organization and repository settings every repository must have, and `make github-audit` checks them. Change GitHub to match the policy, not the reverse, and record any exception in its `repos` block with a comment saying why. Following GitHub's [secure use guidance](https://docs.github.com/en/actions/reference/security/secure-use), every repository must have:
 
 - `Contributors` and `Maintainers` teams in its org with write access, and members matching [`contributors.json`](contributors.json).
-- `main-sign` requires verified commit signatures with no human bypass. Only the five Terraform sync exceptions in the policy may temporarily push unsigned commits. `main-ci` separately requires code owner review, merge commits only and required checks, with direct pushes for the listed actors.
+- `main-sign` requires verified commit signatures with no bypass for anyone, including automation. `main-ci` separately requires code owner review, merge commits only and required checks, with direct pushes for the listed actors.
 - Every job that runs on pull requests required as a status check, so auto-merge waits for it. Don't require a job whose workflow has path filters: when it doesn't run, the pull request waits forever.
 - Only `ryan0x44` may bypass `main-protect` for force pushes and deletion or `tag-protect` for tag replacement and deletion. Neither grants a signing exception.
 - `tag-push` restricts creation of all tags to `ryan0x44` and the listed Terraform sync identities. Verify the signed annotated tag and target commit before pushing. GitHub's commit signature rule does not verify tag objects.
